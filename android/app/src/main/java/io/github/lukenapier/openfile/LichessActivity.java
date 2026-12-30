@@ -19,7 +19,9 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -80,6 +82,10 @@ public class LichessActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         setContentView(page);
+        // Light icons, since the bars sit on dark green whatever the phone's theme.
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), page);
+        bars.setAppearanceLightStatusBars(false);
+        bars.setAppearanceLightNavigationBars(false);
 
         getOnBackPressedDispatcher().addCallback(
             this,

@@ -43,8 +43,9 @@ const step = async (name, run) => {
     await shot('failed').catch(() => {});
     const crash = await sh('logcat -b crash -d -t 200');
     if (crash.includes(pkg)) console.log(crash.slice(-5000));
-    const pid = (await sh(`pidof ${pkg}`)).trim();
-    if (pid) console.log((await sh(`logcat -d -t 60 --pid=${pid} Capacitor:V Capacitor/Console:V AndroidRuntime:V '*:S'`)).slice(-2500));
+    const log = (await sh('logcat -d -v time')).split('\n');
+    const ours = log.filter(l => (/Capacitor/.test(l) && !/local request|Msg: (undefined|\[object)/.test(l)) || (l.includes(pkg) && /ActivityManager|ActivityTaskManager|DEBUG|AndroidRuntime|lowmemorykiller|libc/.test(l)));
+    console.log(ours.slice(-35).map(l => l.slice(0, 220)).join('\n'));
     // Start the next check from the home screen.
     await sh(`am force-stop ${pkg}`);
     page = await open();
@@ -80,6 +81,9 @@ const tapNative = async id => {
   throw new Error(`${id} isn't on screen`);
 };
 
+// Google's search app starts up after boot and crashes on these images, which slows everything down.
+await sh('pm disable-user --user 0 com.google.android.googlequicksearchbox');
+await wait(10_000);
 await device.installApk(readFileSync(process.argv[2]));
 
 
@@ -119,7 +123,14 @@ await step('imports a PGN and trains with touch', async () => {
 await step('back button steps back through the app', async () => {
   for (const wanted of ['#hammer', '#room-learn', '#today, #caught-up']) {
     await sh('input keyevent KEYCODE_BACK');
-    await page.waitForSelector(wanted);
+    try {
+      await page.waitForSelector(wanted, { timeout: 6000 });
+    } catch (e) {
+      console.log(`     no ${wanted}; showing ids`, await page.evaluate(() => [...document.querySelectorAll('[id]')].map(n => n.id).join(' ')));
+      console.log((await sh('dumpsys input_method | grep -E "mInputShown|mCurClient=|mServedView"')).slice(0, 600));
+      console.log((await sh('dumpsys window | grep -E "mCurrentFocus|mFocusedApp"')).slice(0, 600));
+      throw e;
+    }
   }
 });
 await step('opens a study shared from another app', async () => {
@@ -137,17 +148,18 @@ await step('imports from the Lichess page inside the app', async () => {
   await page.click('button.second:has-text("Popular")');
   await wait(6000);
   await shot('lichess');
-  const views = device.webViews();
-  const pages = await Promise.all(views.map(v => v.page()));
-  const lichess = pages.find(p => p.url().includes('lichess.org'));
-  assert(lichess, `pages: ${pages.map(p => p.url())}`);
-  const status = (await lichess.goto('https://lichess.org/study/LLGCk9Bp'))?.status();
+  // Tap the first study in the list.
+  const [width, height] = (await sh('wm size')).match(/(\d+)x(\d+)/).slice(1).map(Number);
+  await sh(`input tap ${Math.round(width * 0.45)} ${Math.round(height * 0.355)}`);
   await wait(4000);
   await shot('lichess-study');
   await tapNative('lichess_import');
   await page.waitForSelector('#add', { timeout: 40_000 });
+  const title = await page.textContent('h1');
+  await shot('lichess-preview');
   await page.click('#back');
-  return `Lichess answered ${status}`;
+  await page.click('#back');
+  return title;
 });
 await step('keeps everything after a restart, with no connection', async () => {
   await sh('cmd connectivity airplane-mode enable');
@@ -156,6 +168,7 @@ await step('keeps everything after a restart, with no connection', async () => {
   page = await open();
   await page.waitForSelector('.book');
   assert.equal(await page.locator('.book').count(), 2);
+  assert.equal(await page.evaluate(() => fetch('https://lichess.org').then(() => 'online', () => 'offline')), 'offline');
   await shot('offline');
   await page.locator('.book', { hasText: 'Ponziani' }).click();
   await page.click('#room-learn');
