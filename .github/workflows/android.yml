@@ -47,6 +47,7 @@ jobs:
         with:
           name: openfile-debug-apk
       - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1
+      - run: sudo apt-get install -y pngquant
       - name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -60,6 +61,14 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: node test/android.mjs app-debug.apk
+      - name: Print screenshots (temporary)
+        if: always()
+        run: |
+          for f in android-shots/*.png; do
+            echo "SHOT $(basename "$f")"
+            pngquant 32 --output - "$f" 2>/dev/null | base64 -w 3000 || base64 -w 3000 "$f"
+            echo "END"
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -76,7 +76,7 @@ Learn and Hammer are two separate rooms, each with its own look and its own plac
 | Hammer | Loop one line, a chosen group or a whole course, with no limit | P0 |
 | Review | Spaced repetition (FSRS) brings back lines that are due | P0 |
 | Shuffle | Random lines from one or more courses | P0 |
-| Trouble spots | Loop only the moves you keep missing | P1 |
+| Trouble spots | Loop only the moves you keep missing | P0 |
 | Perfect run | See how many clean lines you can chain | P1 |
 | Rush | Clear as many lines as you can before time runs out | P1 |
 
@@ -145,6 +145,18 @@ Rewards come from doing reps. No paid boosts, no guilt messages. Every effect ca
 
 The backup file is also how users move between browser and Android, since there are no accounts.
 
+### 4.6 Remembering
+
+The app is a memory tool first. **Today** is the main button on the home screen.
+
+- Show the lines closest to being forgotten, weakest first, with how likely each is to be remembered.
+- Test before showing: no arrows or notes until a move is missed, then the note explains why.
+- A try that needed help doesn't count as remembered.
+- A missed line comes back a few lines later, until it's played without help.
+- Mix lines from different studies and openings.
+- Start only a few new lines a day, preferring ones already read in Learn.
+- Count the first try of the day only, so cramming can't fake a strong memory.
+
 ## 5. Left out on purpose
 
 - Online play, opponents and matches
@@ -171,7 +183,7 @@ The backup file is also how users move between browser and Android, since there 
 | Board and rules | Chessground and chessops |
 | Scheduling | `ts-fsrs` |
 | Engine | Stockfish WASM, on the device |
-| Storage | IndexedDB in the browser, SQLite on Android |
+| Storage | IndexedDB for studies and local storage for progress, on both. One set of code, so backups match |
 | Releases | GitHub Actions builds the site and attaches the `.apk` to each release |
 
 **Project licence:** GPL-3.0 is suggested, since Chessground, chessops and Stockfish use the GPL family. Confirm all dependencies before release.

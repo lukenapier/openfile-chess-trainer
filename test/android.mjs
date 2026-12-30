@@ -15,19 +15,38 @@ const shot = name => device.screenshot({ path: `android-shots/${++shots}-${name}
 const sh = async command => (await device.shell(command)).toString();
 const open = async () => {
   await sh(`am start -W -n ${pkg}/.MainActivity`);
-  const page = await (await device.webView({ pkg })).page();
-  page.setDefaultTimeout(15_000);
-  return page;
+  // The WebView's first page can be replaced while the app starts, which drops the connection.
+  for (let tries = 1; ; tries++) {
+    try {
+      await wait(2000);
+      const page = await (await device.webView({ pkg })).page();
+      page.setDefaultTimeout(15_000);
+      await page.waitForSelector('main');
+      return page;
+    } catch (e) {
+      const pid = (await sh(`pidof ${pkg}`)).trim();
+      console.log(`     attempt ${tries}: ${e.message.split('\n')[0]} (app ${pid ? 'running' : 'NOT running'})`);
+      if (tries === 4) throw e;
+      if (!pid) await sh(`am start -W -n ${pkg}/.MainActivity`);
+    }
+  }
 };
+let failed = 0;
+let page;
 const step = async (name, run) => {
   try {
     const note = await run();
     console.log('ok  ', name, note ?? '');
   } catch (e) {
+    failed++;
+    console.log('FAIL', name, '\n', e.message);
     await shot('failed').catch(() => {});
-    console.log((await sh('logcat -d -t 150 *:W')).slice(-6000));
-    console.error('FAIL', name);
-    throw e;
+    console.log((await sh('logcat -b crash -d -t 60')).slice(-5000));
+    const pid = (await sh(`pidof ${pkg}`)).trim();
+    if (pid) console.log((await sh(`logcat -d -t 60 --pid=${pid}`)).slice(-5000));
+    // Start the next check from the home screen.
+    await sh(`am force-stop ${pkg}`);
+    page = await open();
   }
 };
 /** Taps a square with a real finger-down, finger-up. */
@@ -41,11 +60,12 @@ const tapSquare = async (page, square) => {
 };
 
 await device.installApk(readFileSync(process.argv[2]));
-let page;
+
 
 await step('opens', async () => {
   page = await open();
   await page.waitForSelector('#find');
+  await wait(1000);
   await shot('home');
   return page.evaluate(() => navigator.userAgent.match(/Chrome\/\d+/)[0]);
 });
@@ -122,4 +142,5 @@ await step('keeps everything after a restart, with no connection', async () => {
   await sh('cmd connectivity airplane-mode disable');
 });
 await device.close();
-console.log('All good.');
+console.log(failed ? `${failed} failed.` : 'All good.');
+process.exit(failed ? 1 : 0);
