@@ -153,11 +153,17 @@ await step('imports from the Lichess page inside the app', async () => {
   await sh(`input tap ${Math.round(width * 0.45)} ${Math.round(height * 0.355)}`);
   await wait(4000);
   await shot('lichess-study');
+  await sh('uiautomator dump /sdcard/ui.xml');
+  if (/security verification|you are human/i.test(await sh('cat /sdcard/ui.xml'))) {
+    // Lichess sometimes checks that data centres aren't bots. That's for a person to answer, so stop here.
+    await tapNative('lichess_close');
+    await page.click('#back');
+    return 'SKIPPED: Lichess asked for a human';
+  }
   await tapNative('lichess_import');
   await page.waitForSelector('#add', { timeout: 40_000 });
   const title = await page.textContent('h1');
   await shot('lichess-preview');
-  await page.click('#back');
   await page.click('#back');
   return title;
 });
@@ -177,6 +183,27 @@ await step('keeps everything after a restart, with no connection', async () => {
   await wait(500);
   await shot('learn-offline');
   await sh('cmd connectivity airplane-mode disable');
+});
+await step('saves a backup and restores it on a clean install', async () => {
+  await page.click('#exit');
+  await page.click('#back');
+  await page.click('#back');
+  await page.click('#settings');
+  await page.click('#save-backup');
+  await wait(4000);
+  await shot('share-backup');
+  assert.match(await sh('dumpsys window | grep mCurrentFocus'), /chooser|resolver|intentresolver/i);
+  const backup = await sh(`run-as ${pkg} sh -c 'cat cache/openfile-backup-*.json'`);
+  await sh(`pm clear ${pkg}`);
+  page = await open();
+  assert.equal(await page.locator('.book').count(), 0);
+  await page.click('#settings');
+  await page.setInputFiles('#restore-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
+  await page.click('#restore-yes');
+  await page.waitForSelector('.book');
+  assert.equal(await page.locator('.book').count(), 2);
+  await shot('restored');
+  return `${Math.round(backup.length / 1024)} KB`;
 });
 await device.close();
 console.log(failed ? `${failed} failed.` : 'All good.');

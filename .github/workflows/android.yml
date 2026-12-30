@@ -32,6 +32,20 @@ jobs:
         with:
           name: openfile-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Check that a signed release builds, using a throwaway key
+        working-directory: android
+        env:
+          OPENFILE_KEYSTORE: ${{ runner.temp }}/throwaway.jks
+          OPENFILE_KEYSTORE_PASSWORD: throwaway
+          OPENFILE_KEY_ALIAS: openfile
+          OPENFILE_KEY_PASSWORD: throwaway
+        run: |
+          keytool -genkeypair -keystore "$OPENFILE_KEYSTORE" -alias openfile -keyalg RSA -keysize 2048 -validity 1 -storepass throwaway -keypass throwaway -dname CN=throwaway
+          ./gradlew assembleRelease --no-daemon
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          "$tools/aapt2" dump badging app/build/outputs/apk/release/app-release.apk | grep -E 'package|Sdk|permission'
+          ls -la app/build/outputs/apk/release
 
   # Installs the app on an emulated phone and uses it.
   try-it:
