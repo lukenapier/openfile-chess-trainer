@@ -1,18 +1,12 @@
-import { Chessground } from '@lichess-org/chessground';
-import type { Api } from '@lichess-org/chessground/api';
-import type { DrawShape } from '@lichess-org/chessground/draw';
 import type { Key } from '@lichess-org/chessground/types';
-import { Chess, normalizeMove } from 'chessops/chess';
-import { chessgroundDests } from 'chessops/compat';
-import { parseFen } from 'chessops/fen';
-import type { Color, NormalMove } from 'chessops/types';
-import { makeUci, parseSquare } from 'chessops/util';
-import { useEffect, useReducer, useRef, useState } from 'react';
+import type { Color } from 'chessops/types';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Hammer } from '../core/hammer';
 import { branchPly, moveText, type Line, type Step } from '../core/lines';
 import { autoHint, mastery, type Progress } from '../core/mastery';
 import type { ReplySpeed, Settings } from '../core/store';
 import type { ChangeSettings } from './App';
+import { createBoard, moveUci, playArrow, showPosition } from './board';
 import { burst } from './burst';
 import { Feel, Level } from './controls';
 import { buzz, sound } from './sound';
@@ -20,7 +14,6 @@ import { buzz, sound } from './sound';
 const REPLY_MS: Record<ReplySpeed, number> = { instant: 0, quick: 170, steady: 480 };
 /** The final position stays up this long. The spec allows half a second at most. */
 const NEXT_REP_MS = 340;
-const brush = (key: string, color: string) => ({ key, color, opacity: 1, lineWidth: 11 });
 
 interface Props {
   lines: Line[];
@@ -32,8 +25,6 @@ interface Props {
   record: (id: string, clean: boolean) => void;
   exit: () => void;
 }
-
-const positionAt = (fen: string) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
 
 export function Trainer(props: Props) {
   const { lines, course, side, settings, change, progress, exit } = props;
@@ -57,24 +48,7 @@ export function Trainer(props: Props) {
   const game = useRef<{ restart: () => void; hint: () => void; more: () => void }>(null);
 
   useEffect(() => {
-    const cg: Api = Chessground(boardEl.current!, {
-      orientation: side,
-      coordinates: false,
-      highlight: { lastMove: true, check: true },
-      animation: { enabled: true, duration: 140 },
-      movable: { free: false, color: undefined, showDests: false, events: { after: onUserMove } },
-      premovable: { enabled: true, showDests: false },
-      draggable: { showGhost: true },
-      drawable: {
-        enabled: false,
-        brushes: {
-          green: brush('g', '#1f7a55'),
-          red: brush('r', '#ff6b4a'),
-          blue: brush('b', '#2f6db3'),
-          yellow: brush('y', '#e0a100'),
-        },
-      },
-    });
+    const cg = createBoard(boardEl.current!, side, onUserMove);
     let timer = 0;
     let missed = false;
     let hinted = 0;
@@ -85,35 +59,25 @@ export function Trainer(props: Props) {
     };
     const cleanReps = () => live.current.progress[hammer.line.id]?.clean ?? 0;
 
-    const arrow = (step: Step, whole: boolean): DrawShape[] =>
-      whole
-        ? [{ orig: step.from as Key, dest: step.to as Key, brush: 'red' }]
-        : [{ orig: step.from as Key, brush: 'red' }];
-
     function showShapes() {
       const step = hammer.usersTurn ? hammer.next : undefined;
       if (!step) return cg.setAutoShapes([]);
       const auto = live.current.settings.fadingHints ? autoHint(cleanReps()) : 'none';
-      if (missed || hinted > 1 || auto === 'move') cg.setAutoShapes(arrow(step, true));
-      else if (hinted || auto === 'piece') cg.setAutoShapes(arrow(step, false));
+      if (missed || hinted > 1 || auto === 'move') cg.setAutoShapes([playArrow(step)]);
+      else if (hinted || auto === 'piece') cg.setAutoShapes([playArrow(step, false)]);
       else cg.setAutoShapes([]);
     }
 
     /** Makes the board match the session, whoever's turn it is. */
     function sync(last?: Step) {
-      const pos = positionAt(hammer.fen);
-      const active = !hammer.finished;
-      cg.set({
-        fen: hammer.fen,
-        turnColor: pos.turn,
-        check: pos.isCheck(),
-        lastMove: last ? [last.from as Key, last.to as Key] : undefined,
-        animation: { enabled: live.current.settings.motion },
-        movable: {
-          color: active ? side : undefined,
-          dests: active && hammer.usersTurn ? (chessgroundDests(pos) as Map<Key, Key[]>) : new Map(),
-        },
-      });
+      showPosition(
+        cg,
+        hammer.fen,
+        last,
+        hammer.finished ? undefined : side,
+        hammer.usersTurn,
+        live.current.settings.motion,
+      );
       showShapes();
     }
 
@@ -139,14 +103,7 @@ export function Trainer(props: Props) {
     function onUserMove(from: Key, to: Key) {
       const expected = hammer.next;
       if (!expected || !hammer.usersTurn) return sync();
-      const move: NormalMove = { from: parseSquare(from as never), to: parseSquare(to as never) };
-      const pos = positionAt(hammer.fen);
-      let uci = makeUci(normalizeMove(pos, move));
-      if (pos.board.pawn.has(move.from) && (move.to < 8 || move.to >= 56))
-        // No promotion dialog: take the study's piece if the pawn move matches, else a queen.
-        uci = expected.uci.startsWith(uci) ? expected.uci : `${uci}q`;
-
-      const result = hammer.play(uci);
+      const result = hammer.play(moveUci(hammer.fen, from, to, expected));
       if (result.kind === 'correct') {
         missed = false;
         hinted = 0;
@@ -301,11 +258,12 @@ export function Trainer(props: Props) {
   }, [panel, exit]);
 
   const line = hammer.line;
+  const text = useMemo(() => moveText(line, branchPly(line, course)), [line, course]);
   const heat = Math.min(hammer.combo / 40, 1);
   const accuracy = hammer.moves + hammer.misses ? Math.round((100 * hammer.moves) / (hammer.moves + hammer.misses)) : 100;
 
   return (
-    <main className="train" style={{ '--heat': heat } as React.CSSProperties}>
+    <main className="train hammer-room" style={{ '--heat': heat } as React.CSSProperties}>
       <div className="frame" ref={frameEl}>
         <div className="board" ref={boardEl} />
         <canvas ref={canvasEl} aria-hidden="true" />
@@ -324,7 +282,7 @@ export function Trainer(props: Props) {
         </div>
         <div className="now">
           <Level clean={progress[line.id]?.clean ?? 0} />
-          <p role="status">{message || moveText(line, branchPly(line, course))}</p>
+          <p role="status">{message || text}</p>
         </div>
       </div>
 

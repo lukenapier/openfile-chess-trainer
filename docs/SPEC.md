@@ -27,7 +27,7 @@ A rep should take seconds. Restarting should take one tap or key press.
 
 ## 3. Getting courses
 
-The app ships with **no built-in courses** and never generates any. A new user lands on the study explorer and chooses their own.
+The app never generates courses. New users are offered one starter study, [The Ponziani Guide](https://lichess.org/study/LLGCk9Bp/p4clScVW) by fuxia, and can load any other. The starter is downloaded from Lichess when they open it, with credit to its author; its text is not kept in this repository.
 
 ### 3.1 Study explorer
 
@@ -64,6 +64,11 @@ Build a course on the board, or edit an imported one: add, delete, reorder and b
 **P0** = first release, **P1** = next, **P2** = later.
 
 ### 4.1 Repetition modes
+
+Learn and Hammer are two separate rooms, each with its own look and its own place in a study.
+
+- **Learn** shows every note and arrow on every pass and can read the notes aloud. It waits for the reader whenever there is something to read.
+- **Hammer** is for speed: no notes, instant restarts, any mix of lines.
 
 | Mode | What it does | Priority |
 |---|---|---|
@@ -146,7 +151,7 @@ The backup file is also how users move between browser and Android, since there 
 - Leaderboards, rankings and competitions
 - Accounts, profiles and social features
 - Course publishing or a course marketplace
-- Built-in or AI-made courses
+- AI-made courses
 - Subscriptions, ads and tracking
 
 ## 6. Design direction

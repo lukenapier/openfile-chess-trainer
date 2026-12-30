@@ -1,29 +1,33 @@
 import type { Color } from 'chessops/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { linesFromPgn, type Line } from '../core/lines';
+import { linesFromPgn, withoutRepeats, type Line } from '../core/lines';
 import type { Progress } from '../core/mastery';
+import { pickedKeys } from '../core/picks';
 import { store, type SavedCourse, type Settings } from '../core/store';
-import { Course } from './Course';
+import { HammerRoom } from './HammerRoom';
 import { Home } from './Home';
+import { Learn } from './Learn';
+import { LearnRoom, nextToLearn } from './LearnRoom';
 import { setVolume } from './sound';
+import { Study } from './Study';
 import { Trainer } from './Trainer';
 
 export type ChangeSettings = (change: Partial<Settings>) => void;
-
-/** Lines chosen last time, or every line if none of them exist any more. */
-export function pickedLines(lines: Line[], selected: string[]): Line[] {
-  const picked = lines.filter(line => selected.includes(line.id));
-  return picked.length ? picked : lines;
-}
+type Screen = 'home' | 'study' | 'learn' | 'hammer';
+/** What's on the board, if anything. It covers the screen it was opened from. */
+type Playing = { room: 'learn'; line: Line } | { room: 'hammer'; lines: Line[] };
 
 export function App() {
-  const [screen, setScreen] = useState<'home' | 'course' | 'train'>('home');
+  const [screen, setScreen] = useState<Screen>('home');
+  const [playing, setPlaying] = useState<Playing | null>(null);
   const [course, setCourse] = useState<SavedCourse | null>(store.course);
   const [settings, setSettings] = useState<Settings>(store.settings);
   const [progress, setProgress] = useState<Record<string, Progress>>(store.progress);
+  const [learned, setLearned] = useState(() => new Set(store.learned()));
   const [unsaved, setUnsaved] = useState(false);
-  const cameFrom = useRef<'home' | 'course'>('home');
-  const parsed = useMemo(() => (course ? linesFromPgn(course.pgn, course.side) : null), [course]);
+  const sessions = useRef(0);
+  const study = useMemo(() => (course ? linesFromPgn(course.pgn, course.side) : null), [course]);
+  const usable = study?.lines.length ? study : null;
 
   useEffect(() => {
     setVolume(settings.sound);
@@ -32,19 +36,15 @@ export function App() {
   useEffect(() => {
     // Braces matter: newer browsers return a promise here, which React would call as cleanup.
     scrollTo(0, 0);
-  }, [screen]);
+  }, [screen, playing]);
 
   const change: ChangeSettings = next => setSettings(old => ({ ...old, ...next }));
   const open = (pgn: string, side: Color) => {
     const next = { pgn, side };
     setCourse(next);
     setUnsaved(!store.saveCourse(next));
-    change({ selected: [] });
-    setScreen('course');
-  };
-  const train = (from: 'home' | 'course') => {
-    cameFrom.current = from;
-    setScreen('train');
+    change({ picked: null });
+    setScreen('study');
   };
   const record = (id: string, clean: boolean) =>
     setProgress(old => {
@@ -53,46 +53,88 @@ export function App() {
       store.saveProgress(next);
       return next;
     });
+  const markLearned = (key: string) =>
+    setLearned(old => {
+      if (old.has(key)) return old;
+      const next = new Set(old).add(key);
+      store.saveLearned([...next]);
+      return next;
+    });
+  const learn = (line: Line) => {
+    change({ room: 'learn' });
+    setPlaying({ room: 'learn', line });
+  };
+  const hammer = (lines: Line[]) => {
+    if (!lines.length) return;
+    sessions.current++;
+    change({ room: 'hammer' });
+    // Chapters overlap, so drop lines that would only repeat another one's moves.
+    setPlaying({ room: 'hammer', lines: withoutRepeats(lines) });
+  };
+  const hammerPicked = () => {
+    if (!usable) return;
+    const keys = pickedKeys(usable, settings.picked);
+    hammer(usable.lines.filter(l => keys.has(l.key)));
+  };
 
-  if (screen === 'train' && course && parsed?.lines.length)
+  if (usable && course && playing?.room === 'learn')
+    return (
+      <Learn
+        study={usable}
+        line={playing.line}
+        go={learn}
+        side={course.side}
+        settings={settings}
+        change={change}
+        learned={learned}
+        markLearned={markLearned}
+        hammer={hammer}
+        exit={() => setPlaying(null)}
+      />
+    );
+  if (usable && course && playing?.room === 'hammer')
     return (
       <Trainer
-        lines={pickedLines(parsed.lines, settings.selected)}
-        course={parsed.lines}
+        key={sessions.current}
+        lines={playing.lines}
+        course={usable.lines}
         side={course.side}
         settings={settings}
         change={change}
         progress={progress}
         record={record}
-        exit={() => setScreen(cameFrom.current)}
+        exit={() => setPlaying(null)}
       />
     );
-  if (screen === 'course' && course && parsed)
+  if (usable && course && screen !== 'home') {
+    const back = () => setScreen('study');
+    if (screen === 'learn') return <LearnRoom study={usable} learned={learned} learn={learn} back={back} />;
+    if (screen === 'hammer')
+      return (
+        <HammerRoom study={usable} settings={settings} change={change} progress={progress} start={hammerPicked} back={back} />
+      );
     return (
-      <Course
-        parsed={parsed}
+      <Study
+        study={usable}
         side={course.side}
-        settings={settings}
-        change={change}
+        learned={learned}
         progress={progress}
         unsaved={unsaved}
-        start={() => train('course')}
+        enter={setScreen}
         back={() => setScreen('home')}
       />
     );
+  }
   return (
     <Home
-      saved={
-        course && parsed?.lines.length
-          ? {
-              title: parsed.title,
-              picked: pickedLines(parsed.lines, settings.selected).length,
-              reps: parsed.lines.reduce((sum, l) => sum + (progress[l.id]?.reps ?? 0), 0),
-            }
-          : null
-      }
-      keepGoing={() => train('home')}
-      openSaved={() => setScreen('course')}
+      study={usable}
+      room={settings.room}
+      keepGoing={() => {
+        if (settings.room === 'learn' && usable) learn(nextToLearn(usable, learned));
+        else if (usable && pickedKeys(usable, settings.picked).size) hammerPicked();
+        else setScreen('hammer');
+      }}
+      openStudy={() => setScreen('study')}
       open={open}
     />
   );

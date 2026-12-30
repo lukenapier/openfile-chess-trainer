@@ -2,13 +2,18 @@
 
 A free, open source app for drilling chess opening lines until they're automatic.
 
-Load a PGN, pick your lines, and replay them as many times as you like. No accounts, ads, server or built-in courses. The full plan is in [docs/SPEC.md](docs/SPEC.md).
+Load a PGN, pick your lines, and replay them as many times as you like. No accounts, ads or server. The full plan is in [docs/SPEC.md](docs/SPEC.md).
 
 ## Where it is now
 
-Milestone 1, "prove the feel": paste a PGN or choose a file, then hammer its lines. Lichess importing, offline install and the Android app come in later milestones.
+Load a Lichess study link, a PGN or a file, then go to one of two rooms:
 
-Keys while training: `R` restarts the line, `H` gives a hint, `Esc` exits.
+- **Learn** walks through each line with the author's notes and arrows, and can read them aloud.
+- **Hammer** loops the lines you pick, as many times as you like.
+
+New users are offered [The Ponziani Guide](https://lichess.org/study/LLGCk9Bp) by fuxia, downloaded from Lichess when opened. A library of several studies, offline install and the Android app come in later milestones.
+
+Keys in Hammer: `R` restarts the line, `H` gives a hint, `Esc` exits. In Learn: left and right arrows step through.
 
 ## Run it
 
@@ -21,6 +26,8 @@ npm test              # rules and PGN tests
 npm run build         # production build in dist/
 npm run build:single  # everything in one HTML file, for playtests
 ```
+
+A single-file page may not be allowed to reach Lichess. Set `OPENFILE_STARTER` to a local PGN of the starter study to pack it in, and don't commit or share that file: the study is its author's work.
 
 ## Layout
 

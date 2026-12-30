@@ -1,6 +1,6 @@
 import { castlingSide, normalizeMove, type Position } from 'chessops/chess';
 import { makeFen } from 'chessops/fen';
-import { type Node, parsePgn, type PgnNodeData, startingPosition } from 'chessops/pgn';
+import { type Node, parseComment, parsePgn, type PgnNodeData, startingPosition } from 'chessops/pgn';
 import { makeSanAndPlay, parseSan } from 'chessops/san';
 import { isNormal, type Color, type SquareName } from 'chessops/types';
 import { kingCastlesTo, makeSquare, makeUci } from 'chessops/util';
@@ -17,17 +17,49 @@ export interface Step {
   check: boolean;
   /** Position after the move. */
   fen: string;
+  /** The author's words about this move, without arrow or clock tags. */
+  note: string;
+  shapes: Shape[];
+}
+
+export interface Shape {
+  color: 'green' | 'red' | 'yellow' | 'blue';
+  from: SquareName;
+  /** Same as `from` for a highlighted square. */
+  to: SquareName;
 }
 
 export interface Line {
+  /** Same moves, same id, whatever chapter they came from. Reps are counted against this. */
   id: string;
+  /** Unique within the study. */
+  key: string;
   chapter: string;
   startFen: string;
+  /** Ends on the user's last move. */
   steps: Step[];
+  /** Opponent moves after that: nothing to drill, but often worth reading. */
+  tail: Step[];
+}
+
+export interface Chapter {
+  name: string;
+  /** A complete game with a result, rather than theory to drill. */
+  game: boolean;
+  intro: Pick<Step, 'note' | 'shapes'>;
+  /** Every variation, for reading. */
+  learn: Line[];
+  /** Without the ones that ask for the same moves again, for drilling. */
+  drill: Line[];
 }
 
 export interface ParsedPgn {
   title: string;
+  author: string;
+  /** The study on Lichess, if that is where this came from. */
+  url: string;
+  chapters: Chapter[];
+  /** Every chapter's drill lines. */
   lines: Line[];
   /** Human-readable notes on anything that could not be used. */
   problems: string[];
@@ -52,8 +84,18 @@ function hash(text: string): string {
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
 }
 
-function readStep(pos: Position, san: string): Step | undefined {
-  const move = parseSan(pos, san);
+function readComments(comments: string[] = []): Pick<Step, 'note' | 'shapes'> {
+  const parsed = comments.map(parseComment);
+  return {
+    note: parsed.map(c => c.text.trim()).filter(Boolean).join('\n'),
+    shapes: parsed.flatMap(c =>
+      c.shapes.map(({ color, from, to }) => ({ color, from: makeSquare(from), to: makeSquare(to) })),
+    ),
+  };
+}
+
+function readStep(pos: Position, data: PgnNodeData): Step | undefined {
+  const move = parseSan(pos, data.san);
   if (!move || !isNormal(move)) return undefined;
   const color = pos.turn;
   const side = castlingSide(pos, move);
@@ -71,21 +113,28 @@ function readStep(pos: Position, san: string): Step | undefined {
     capture,
     check: pos.isCheck(),
     fen: makeFen(pos.toSetup()),
+    ...readComments([...(data.startingComments ?? []), ...(data.comments ?? [])]),
   };
 }
 
 /** Splits every variation in a PGN into its own line for the given side. */
 export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
   const problems: string[] = [];
-  const found: Line[] = [];
+  const chapters: Chapter[] = [];
   const games = parsePgn(pgn);
   let title = '';
+  let author = '';
+  let url = '';
 
   games.forEach((game, index) => {
     const header = CHAPTER_HEADERS.map(h => game.headers.get(h)).find(v => v && v !== '?');
     const name = header ?? `Chapter ${index + 1}`;
     title ||= game.headers.get('StudyName') ?? (header ? header.split(':')[0].trim() : '');
     const chapter = title && name.startsWith(`${title}:`) ? name.slice(title.length + 1).trim() : name;
+
+    author ||= (game.headers.get('Annotator') ?? '').replace(/^https:\/\/lichess\.org\/@\//, '');
+    url ||= /^https:\/\/lichess\.org\/study\/\w{8}/.exec(game.headers.get('ChapterURL') ?? '')?.[0] ?? '';
+    const found: Line[] = [];
 
     if (!game.moves.children.length) {
       if (game.headers.has('FEN') || header) problems.push(`“${chapter}” has no moves.`);
@@ -110,9 +159,11 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
       const kept = steps.slice(0, end);
       found.push({
         id: hash(`${side}|${positionKey(startFen)}|${kept.map(s => s.uci).join(' ')}`),
+        key: `${index}-${hash(steps.map(s => s.uci).join(' '))}`,
         chapter,
         startFen,
         steps: kept,
+        tail: steps.slice(end),
       });
     };
 
@@ -125,31 +176,55 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
       const next: typeof stack = [];
       for (const child of node.children) {
         const after = pos.clone();
-        const step = readStep(after, child.data.san);
+        const step = readStep(after, child.data);
         if (step) next.push({ node: child, pos: after, steps: [...steps, step] });
         else problems.push(`“${chapter}”: couldn't read the move ${child.data.san}.`);
       }
       if (next.length) stack.push(...next.reverse());
       else finish(steps);
     }
+    const learn = withoutRepeats(found, line => [...line.steps, ...line.tail]);
+    if (learn.length)
+      chapters.push({
+        name: chapter,
+        // Theory chapters can carry player headers too, but they're named after their moves.
+        game: !!game.headers.get('White')?.replace('?', '') && !/^\d+\s*[.…]/.test(chapter),
+        intro: readComments(game.comments),
+        learn,
+        drill: withoutRepeats(learn),
+      });
   });
 
-  return { title: title || 'My lines', lines: withoutRepeats(found), problems };
+  const kept = withoutEmptyShells(chapters);
+  return { title: title || 'My lines', author, url, chapters: kept, lines: kept.flatMap(c => c.drill), problems };
 }
 
-/** Drops exact duplicates and lines that are only the opening part of another. */
-function withoutRepeats(lines: Line[]): Line[] {
+const pathKey = (line: Line, steps: Step[]) =>
+  `${positionKey(line.startFen)}|${steps.map(s => s.uci).join(' ')}`;
+
+/** Drops duplicates and lines that are only the opening part of another. */
+export function withoutRepeats(lines: Line[], steps: (line: Line) => Step[] = l => l.steps): Line[] {
   const prefixes = new Set<string>();
-  const path = (line: Line, length: number) =>
-    `${positionKey(line.startFen)}|${line.steps.slice(0, length).map(s => s.uci).join(' ')}`;
-  for (const line of lines)
-    for (let n = 1; n < line.steps.length; n++) prefixes.add(path(line, n));
+  for (const line of lines) {
+    const all = steps(line);
+    for (let n = 1; n < all.length; n++) prefixes.add(pathKey(line, all.slice(0, n)));
+  }
   const seen = new Set<string>();
   return lines.filter(line => {
-    if (seen.has(line.id) || prefixes.has(path(line, line.steps.length))) return false;
-    seen.add(line.id);
+    const path = pathKey(line, steps(line));
+    if (seen.has(path) || prefixes.has(path)) return false;
+    seen.add(path);
     return true;
   });
+}
+
+/** Studies use bare chapters as dividers: no notes, and moves that appear elsewhere anyway. */
+function withoutEmptyShells(chapters: Chapter[]): Chapter[] {
+  const full = (line: Line) => [...line.steps, ...line.tail];
+  const unique = new Set(withoutRepeats(chapters.flatMap(c => c.learn), full));
+  return chapters.filter(
+    c => c.intro.note || c.learn.some(l => unique.has(l) || full(l).some(s => s.note || s.shapes.length)),
+  );
 }
 
 const sharedPlies = (a: Line, b: Line): number => {

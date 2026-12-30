@@ -17,8 +17,11 @@ export interface Settings {
   sound: number;
   vibration: boolean;
   motion: boolean;
-  /** Line ids picked last time; empty means all of them. */
-  selected: string[];
+  /** Keys of the lines ticked for hammering; null means nobody has chosen yet. */
+  picked: string[] | null;
+  readAloud: boolean;
+  /** Which room "Keep going" returns to. */
+  room: 'learn' | 'hammer';
 }
 
 export const defaults: Settings = {
@@ -30,7 +33,9 @@ export const defaults: Settings = {
   sound: 0.8,
   vibration: true,
   motion: !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
-  selected: [],
+  picked: null,
+  readAloud: true,
+  room: 'learn',
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -56,6 +61,9 @@ export const store = {
   saveCourse: (course: SavedCourse) => write('course', course),
   settings: (): Settings => ({ ...defaults, ...read<Partial<Settings>>('settings', {}) }),
   saveSettings: (settings: Settings) => write('settings', settings),
+  /** Line keys the user has walked through in Learn. */
+  learned: () => read<string[]>('learned', []),
+  saveLearned: (keys: string[]) => write('learned', keys),
   progress: () => read<Record<string, Progress>>('progress', {}),
   saveProgress: (progress: Record<string, Progress>) => write('progress', progress),
 };

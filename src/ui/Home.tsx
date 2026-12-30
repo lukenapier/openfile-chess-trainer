@@ -1,34 +1,61 @@
 import type { Color } from 'chessops/types';
 import { useDeferredValue, useMemo, useState } from 'react';
-import { linesFromPgn } from '../core/lines';
+import { linesFromPgn, type ParsedPgn } from '../core/lines';
+import { fetchStudy, studyId } from '../core/notes';
+import { loadStarter, STARTER } from '../core/starter';
 import { Choice } from './controls';
 
 const lineup = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
 
 interface Props {
-  saved: { title: string; picked: number; reps: number } | null;
+  study: ParsedPgn | null;
+  room: 'learn' | 'hammer';
   keepGoing: () => void;
-  openSaved: () => void;
+  openStudy: () => void;
   open: (pgn: string, side: Color) => void;
 }
 
-export function Home({ saved, keepGoing, openSaved, open }: Props) {
-  const [pgn, setPgn] = useState('');
+export function Home({ study, room, keepGoing, openStudy, open }: Props) {
+  const [text, setText] = useState('');
   const [side, setSide] = useState<Color>('white');
-  const [fileError, setFileError] = useState('');
-  const settled = useDeferredValue(pgn);
-  const found = useMemo(() => (settled.trim() ? linesFromPgn(settled, side) : null), [settled, side]);
+  const [busy, setBusy] = useState<'starter' | 'link' | null>(null);
+  const [error, setError] = useState<{ from: 'starter' | 'link'; text: string } | null>(null);
+  const settled = useDeferredValue(text);
+  const link = studyId(settled);
+  const found = useMemo(
+    () => (settled.trim() && !studyId(settled) ? linesFromPgn(settled, side) : null),
+    [settled, side],
+  );
   const count = found?.lines.length ?? 0;
+  const onStarter = !!study?.url.endsWith(STARTER.id);
 
+  const load = async (from: 'starter' | 'link', get: () => Promise<string>, as: Color) => {
+    setBusy(from);
+    setError(null);
+    try {
+      const pgn = await get();
+      if (!linesFromPgn(pgn, as).lines.length) throw new Error('That study has no moves to play for this side.');
+      open(pgn, as);
+    } catch (e) {
+      setError({ from, text: e instanceof Error ? e.message : 'Something went wrong. Try again.' });
+      setBusy(null);
+    }
+  };
   const readFile = async (file: File | undefined) => {
     if (!file) return;
     try {
-      setPgn(await file.text());
-      setFileError('');
+      setText(await file.text());
+      setError(null);
     } catch {
-      setFileError("That file couldn't be read.");
+      setError({ from: 'link', text: "That file couldn't be read." });
     }
   };
+  const problem =
+    error?.from === 'link'
+      ? error.text
+      : found && !count
+        ? (found.problems[0] ?? `No moves for ${side === 'white' ? 'White' : 'Black'} found in that text.`)
+        : '';
 
   return (
     <main className="home">
@@ -42,32 +69,51 @@ export function Home({ saved, keepGoing, openSaved, open }: Props) {
         </div>
       </header>
 
-      {saved && (
-        <section className="again">
-          <button id="keep-going" className="go" onClick={keepGoing}>
-            Keep going
-            <small>
-              {saved.title} · {saved.picked} {saved.picked === 1 ? 'line' : 'lines'} · {saved.reps} reps
-            </small>
+      <section className="again">
+        {study && (
+          <>
+            <button id="keep-going" className="go" onClick={keepGoing}>
+              Keep going
+              <small>
+                {room === 'learn' ? 'Learn' : 'Hammer'} · {study.title}
+              </small>
+            </button>
+            <button id="open-study" className="plain" onClick={openStudy}>
+              Open the study
+            </button>
+          </>
+        )}
+        {!onStarter && (
+          <button
+            id="starter"
+            className={study ? 'plain' : 'go'}
+            disabled={!!busy}
+            onClick={() => void load('starter', loadStarter, STARTER.side)}
+          >
+            {busy === 'starter' ? 'Loading…' : study ? `Switch to ${STARTER.name}` : `Start with ${STARTER.name}`}
+            {!study && <small>A Lichess study by {STARTER.author}</small>}
           </button>
-          <button id="open-saved" className="plain" onClick={openSaved}>
-            Lines and options
-          </button>
-        </section>
-      )}
+        )}
+        {error?.from === 'starter' && (
+          <p className="status" role="alert">
+            {error.text}
+          </p>
+        )}
+      </section>
 
       <section className="paste">
-        <h2>{saved ? 'Load something else' : 'Load your first lines'}</h2>
-        <p>
-          On a Lichess study, open the share tab and copy the study PGN. Every variation becomes its own line.
-        </p>
-        <label htmlFor="pgn">PGN</label>
+        <h2>Load something else</h2>
+        <p>Paste a Lichess study link, or the PGN from a study's share tab.</p>
+        <label htmlFor="pgn">Study link or PGN</label>
         <textarea
           id="pgn"
-          rows={6}
-          value={pgn}
-          onChange={e => setPgn(e.target.value)}
-          placeholder="1. e4 e5 2. Nf3 Nc6 3. c3 …"
+          rows={5}
+          value={text}
+          onChange={e => {
+            setText(e.target.value);
+            setError(null);
+          }}
+          placeholder="https://lichess.org/study/…"
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
@@ -87,13 +133,15 @@ export function Home({ saved, keepGoing, openSaved, open }: Props) {
           ]}
         />
         <p className="status" role="status">
-          {fileError ||
-            (found && !count
-              ? (found.problems[0] ?? `No moves for ${side === 'white' ? 'White' : 'Black'} found in that text.`)
-              : '')}
+          {problem}
         </p>
-        <button id="load" className="go" disabled={!count || settled !== pgn} onClick={() => open(pgn, side)}>
-          {count ? `Load ${count} ${count === 1 ? 'line' : 'lines'}` : 'Load lines'}
+        <button
+          id="load"
+          className="go"
+          disabled={(!count && !link) || settled !== text || !!busy}
+          onClick={() => (link ? void load('link', () => fetchStudy(link), side) : open(text, side))}
+        >
+          {busy === 'link' ? 'Loading…' : link ? 'Load study' : count ? `Load ${count} ${count === 1 ? 'line' : 'lines'}` : 'Load'}
         </button>
       </section>
     </main>
