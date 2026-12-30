@@ -67,7 +67,7 @@ Build a course on the board, or edit an imported one: add, delete, reorder and b
 
 Learn and Hammer are two separate rooms, each with its own look and its own place in a study.
 
-- **Learn** shows every note and arrow on every pass and can read the notes aloud. It waits for the reader whenever there is something to read.
+- **Learn** shows every note and arrow on every pass. It waits for the reader whenever there is something to read.
 - **Hammer** is for speed: no notes, instant restarts, any mix of lines.
 
 | Mode | What it does | Priority |

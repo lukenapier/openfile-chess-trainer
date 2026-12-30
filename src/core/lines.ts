@@ -43,6 +43,10 @@ export interface Line {
 }
 
 export interface Chapter {
+  /** Lichess's chapter id where there is one, so it survives reordering; otherwise its position. */
+  key: string;
+  /** Position in the PGN. */
+  index: number;
   name: string;
   /** A complete game with a result, rather than theory to drill. */
   game: boolean;
@@ -56,6 +60,8 @@ export interface Chapter {
 export interface ParsedPgn {
   title: string;
   author: string;
+  /** Which side the study's board faces, if it says. */
+  orientation: Color | undefined;
   /** The study on Lichess, if that is where this came from. */
   url: string;
   chapters: Chapter[];
@@ -73,7 +79,7 @@ export const positionKey = (fen: string): string => fen.split(' ').slice(0, 4).j
 export const fenBefore = (line: Line, ply: number): string =>
   ply === 0 ? line.startFen : line.steps[ply - 1].fen;
 
-function hash(text: string): string {
+export function hash(text: string): string {
   // Two 32-bit FNV-1a passes; plenty to tell a device's lines apart.
   let a = 0x811c9dc5;
   let b = 0x1000193;
@@ -125,6 +131,8 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
   let title = '';
   let author = '';
   let url = '';
+  const facing = games[0]?.headers.get('Orientation');
+  const orientation = facing === 'white' || facing === 'black' ? facing : undefined;
 
   games.forEach((game, index) => {
     const header = CHAPTER_HEADERS.map(h => game.headers.get(h)).find(v => v && v !== '?');
@@ -134,6 +142,7 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
 
     author ||= (game.headers.get('Annotator') ?? '').replace(/^https:\/\/lichess\.org\/@\//, '');
     url ||= /^https:\/\/lichess\.org\/study\/\w{8}/.exec(game.headers.get('ChapterURL') ?? '')?.[0] ?? '';
+    const chapterKey = /\/study\/\w{8}\/(\w{8})$/.exec(game.headers.get('ChapterURL') ?? '')?.[1] ?? String(index);
     const found: Line[] = [];
 
     if (!game.moves.children.length) {
@@ -159,7 +168,7 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
       const kept = steps.slice(0, end);
       found.push({
         id: hash(`${side}|${positionKey(startFen)}|${kept.map(s => s.uci).join(' ')}`),
-        key: `${index}-${hash(steps.map(s => s.uci).join(' '))}`,
+        key: `${chapterKey}-${hash(steps.map(s => s.uci).join(' '))}`,
         chapter,
         startFen,
         steps: kept,
@@ -186,6 +195,8 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
     const learn = withoutRepeats(found, line => [...line.steps, ...line.tail]);
     if (learn.length)
       chapters.push({
+        key: chapterKey,
+        index,
         name: chapter,
         // Theory chapters can carry player headers too, but they're named after their moves.
         game: !!game.headers.get('White')?.replace('?', '') && !/^\d+\s*[.…]/.test(chapter),
@@ -196,7 +207,7 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
   });
 
   const kept = withoutEmptyShells(chapters);
-  return { title: title || 'My lines', author, url, chapters: kept, lines: kept.flatMap(c => c.drill), problems };
+  return { title: title || 'My lines', author, orientation, url, chapters: kept, lines: kept.flatMap(c => c.drill), problems };
 }
 
 const pathKey = (line: Line, steps: Step[]) =>
@@ -258,4 +269,11 @@ export function moveText(line: Line, from = 0): string {
     if (step.color === 'black') number++;
   });
   return out.join(' ');
+}
+
+/** The study without the chapters someone chose to leave out. */
+export function keepChapters(study: ParsedPgn, skipped: string[]): ParsedPgn {
+  if (!skipped.length) return study;
+  const chapters = study.chapters.filter(c => !skipped.includes(c.key));
+  return { ...study, chapters, lines: chapters.flatMap(c => c.drill) };
 }

@@ -8,6 +8,9 @@ import { Choice, Feel, Level } from './controls';
 
 interface Props {
   study: ParsedPgn;
+  /** Keys ticked last time, or null if nobody has chosen yet. */
+  saved: string[] | null;
+  pick: (keys: string[]) => void;
   settings: Settings;
   change: ChangeSettings;
   progress: Record<string, Progress>;
@@ -15,13 +18,13 @@ interface Props {
   back: () => void;
 }
 
-export function HammerRoom({ study, settings, change, progress, start, back }: Props) {
-  const picked = pickedKeys(study, settings.picked);
+export function HammerRoom({ study, saved, pick, settings, change, progress, start, back }: Props) {
+  const picked = pickedKeys(study, saved);
   const count = picked.size;
   const set = (keys: string[], on: boolean) => {
     const next = new Set(picked);
     for (const key of keys) on ? next.add(key) : next.delete(key);
-    change({ picked: [...next] });
+    pick([...next]);
   };
 
   const row = (chapter: Chapter, startOpen: boolean) => {
@@ -72,10 +75,10 @@ export function HammerRoom({ study, settings, change, progress, start, back }: P
           <p>
             {count} of {study.lines.length} lines picked
           </p>
-          <button id="all" className="plain" disabled={count === study.lines.length} onClick={() => change({ picked: study.lines.map(l => l.key) })}>
+          <button id="all" className="plain" disabled={count === study.lines.length} onClick={() => pick(study.lines.map(l => l.key))}>
             Select all
           </button>
-          <button id="none" className="plain" disabled={!count} onClick={() => change({ picked: [] })}>
+          <button id="none" className="plain" disabled={!count} onClick={() => pick([])}>
             Clear
           </button>
         </div>

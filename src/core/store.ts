@@ -1,12 +1,6 @@
-import type { Color } from 'chessops/types';
 import type { OnMistake } from './hammer';
 import type { Progress } from './mastery';
 
-/** Milestone 1 storage: one course, kept in localStorage. IndexedDB comes with the library. */
-export interface SavedCourse {
-  pgn: string;
-  side: Color;
-}
 export type ReplySpeed = 'instant' | 'quick' | 'steady';
 export interface Settings {
   target: number;
@@ -17,11 +11,6 @@ export interface Settings {
   sound: number;
   vibration: boolean;
   motion: boolean;
-  /** Keys of the lines ticked for hammering; null means nobody has chosen yet. */
-  picked: string[] | null;
-  readAloud: boolean;
-  /** Which room "Keep going" returns to. */
-  room: 'learn' | 'hammer';
 }
 
 export const defaults: Settings = {
@@ -33,12 +22,9 @@ export const defaults: Settings = {
   sound: 0.8,
   vibration: true,
   motion: !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
-  picked: null,
-  readAloud: true,
-  room: 'learn',
 };
 
-function read<T>(key: string, fallback: T): T {
+export function read<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(`openfile:${key}`);
     return raw ? (JSON.parse(raw) as T) : fallback;
@@ -57,8 +43,6 @@ function write(key: string, value: unknown): boolean {
 }
 
 export const store = {
-  course: () => read<SavedCourse | null>('course', null),
-  saveCourse: (course: SavedCourse) => write('course', course),
   settings: (): Settings => ({ ...defaults, ...read<Partial<Settings>>('settings', {}) }),
   saveSettings: (settings: Settings) => write('settings', settings),
   /** Line keys the user has walked through in Learn. */

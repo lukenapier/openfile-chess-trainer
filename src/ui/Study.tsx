@@ -1,4 +1,5 @@
 import type { Color } from 'chessops/types';
+import { useState } from 'react';
 import type { ParsedPgn } from '../core/lines';
 import type { Progress } from '../core/mastery';
 
@@ -9,14 +10,32 @@ interface Props {
   progress: Record<string, Progress>;
   unsaved: boolean;
   enter: (room: 'learn' | 'hammer') => void;
+  /** Resolves to a sentence about what changed. */
+  refresh: () => Promise<string>;
+  edit: () => void;
+  remove: () => void;
   back: () => void;
 }
 
-export function Study({ study, side, learned, progress, unsaved, enter, back }: Props) {
+export function Study({ study, side, learned, progress, unsaved, enter, refresh, edit, remove, back }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [removing, setRemoving] = useState(false);
   const all = study.chapters.flatMap(c => c.learn);
   const read = all.filter(l => learned.has(l.key)).length;
   const ids = new Set(study.lines.map(l => l.id));
   const reps = [...ids].reduce((sum, id) => sum + (progress[id]?.reps ?? 0), 0);
+
+  const update = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      setMessage(await refresh());
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Something went wrong. Try again.');
+    }
+    setBusy(false);
+  };
 
   return (
     <main className="study">
@@ -35,7 +54,7 @@ export function Study({ study, side, learned, progress, unsaved, enter, back }: 
             </a>
           )}
         </p>
-        {unsaved && <p className="warn">This study is too big to remember here, so it will be gone after you close the app.</p>}
+        {unsaved && <p className="warn">This browser won't let the app save studies, so this one will be gone after you close it.</p>}
         {study.problems.length > 0 && (
           <details>
             <summary>
@@ -65,6 +84,34 @@ export function Study({ study, side, learned, progress, unsaved, enter, back }: 
           {reps} {reps === 1 ? 'rep' : 'reps'} so far
         </small>
       </button>
+      <footer>
+        {removing ? (
+          <>
+            <p>Remove this study? Your reps are kept in case you add it again.</p>
+            <button id="remove-yes" className="plain" onClick={remove}>
+              Remove it
+            </button>
+            <button id="remove-no" className="plain" autoFocus onClick={() => setRemoving(false)}>
+              Keep it
+            </button>
+          </>
+        ) : (
+          <>
+            {study.url && (
+              <button id="refresh" className="plain" disabled={busy} onClick={() => void update()}>
+                {busy ? 'Checking Lichess…' : 'Refresh from Lichess'}
+              </button>
+            )}
+            <button id="edit" className="plain" onClick={edit}>
+              Change chapters or side
+            </button>
+            <button id="remove" className="plain" onClick={() => setRemoving(true)}>
+              Remove
+            </button>
+          </>
+        )}
+        <p role="status">{message}</p>
+      </footer>
     </main>
   );
 }

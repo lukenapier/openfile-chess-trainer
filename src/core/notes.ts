@@ -1,25 +1,3 @@
-const PIECES: Record<string, string> = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
-
-/** Turns a note into something a voice can read: "Bxc6+" becomes "bishop takes c6 check". */
-export function spoken(note: string): string {
-  return note
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/\bO-O-O\b/g, 'castles queenside')
-    .replace(/\bO-O\b/g, 'castles')
-    .replace(
-      /\b([KQRBN])([a-h]?[1-8]?)(x?)([a-h][1-8])([+#]?)/g,
-      (_, piece: string, from: string, takes: string, to: string, end: string) =>
-        [PIECES[piece], from, takes && 'takes', to, end === '+' ? 'check' : end === '#' ? 'mate' : '']
-          .filter(Boolean)
-          .join(' '),
-    )
-    .replace(/\b([a-h])x([a-h][1-8])/g, '$1 takes $2')
-    .replace(/(\d)\.{3}|(\d)…/g, '$1$2 ')
-    .replace(/[→➡*[\]☰]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /** The study part of a study or chapter link, if the whole text is one. */
 export const studyId = (text: string): string | undefined =>
   /^(?:https?:\/\/)?(?:www\.)?lichess\.org\/study\/(\w{8})(?:[/?#.]\S*)?$/.exec(text.trim())?.[1];

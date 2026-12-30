@@ -59,6 +59,14 @@ button:disabled { cursor: default; opacity: .45; }
 .paste .status { color: #ffb39e; font-weight: 650; }
 .paste .status:empty { display: none; }
 
+.shelfful { margin-top: 30px; }
+.shelfful ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.shelfful li { border-top: 2px solid var(--lift); }
+.book { width: 100%; display: grid; grid-template-columns: 46px 1fr; column-gap: 10px; align-items: center; min-height: 72px; padding: 10px 0; background: none; text-align: left; line-height: 1.3; }
+.book i { grid-row: 1 / 3; aspect-ratio: 1; background-size: contain; background-color: #5b9a78; border-radius: 12px; }
+.book b { overflow-wrap: anywhere; align-self: end; }
+.book small { font-size: 14px; font-weight: 600; color: var(--soft); align-self: start; }
+
 /* Controls */
 .choice { border: 0; margin: 0; padding: 0; }
 .choice legend { padding: 0; font-weight: 700; margin-bottom: 6px; }
@@ -113,6 +121,19 @@ a { color: inherit; text-underline-offset: 3px; }
   .door i { width: 250px; max-width: 80%; }
 }
 
+.study footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 26px; }
+.study footer p { flex: 1 1 100%; color: var(--soft); font-weight: 650; }
+
+.preview h1 { font-size: clamp(30px, 6.5vw, 46px); overflow-wrap: anywhere; }
+.preview h2 { flex: 1; }
+.preview details, .groups > p { color: var(--soft); }
+.preview summary { min-height: 44px; cursor: pointer; font-weight: 700; }
+.group + .group, .groups details { margin-top: 28px; }
+.keep { display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: center; min-height: 54px; padding: 10px 0; border-top: 2px solid var(--lift); line-height: 1.3; cursor: pointer; }
+.keep input { width: 24px; height: 24px; margin: 0; accent-color: var(--coral); }
+.keep b { overflow-wrap: anywhere; }
+.keep small { font-size: 14px; font-weight: 600; color: var(--soft); }
+
 .room { min-height: 100%; display: grid; gap: 22px; align-content: start; padding: 12px max(16px, (100% - 1000px) / 2) 0; }
 .room h1 { font-size: clamp(40px, 9vw, 60px); }
 .room header p { color: var(--soft); }
@@ -140,8 +161,6 @@ a { color: inherit; text-underline-offset: 3px; }
 /* Lesson: the note sits under the board and scrolls by itself. */
 .lesson { width: 100%; max-width: 760px; align-self: stretch; display: grid; grid-template-rows: auto auto 1fr; gap: 8px; padding-inline: 10px; min-height: 0; }
 .where { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 700; color: var(--soft); line-height: 1.3; }
-.where button { flex: none; min-height: 40px; padding: 0 14px; border-radius: 12px; background: var(--lift); color: var(--cream); }
-.where button[aria-pressed=true] { background: var(--cream); color: var(--felt); }
 .bar { display: block; height: 6px; border-radius: 3px; background: var(--deep); overflow: hidden; }
 .bar i { display: block; height: 100%; background: #1f7a55; transition: width .15s; }
 .note { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding-bottom: 8px; user-select: text; -webkit-user-select: text; outline-offset: -3px; }

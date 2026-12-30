@@ -4,11 +4,9 @@ import type { Color } from 'chessops/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Line, ParsedPgn } from '../core/lines';
 import type { Settings } from '../core/store';
-import type { ChangeSettings } from './App';
 import { createBoard, moveUci, playArrow, showPosition, studyShapes } from './board';
 import { readingOrder } from './LearnRoom';
 import { buzz, sound } from './sound';
-import { canSpeak, hush, speak } from './voice';
 
 /** Opponent moves with nothing to read first play themselves after this long. */
 const AUTO_MS = 550;
@@ -19,7 +17,6 @@ interface Props {
   go: (line: Line) => void;
   side: Color;
   settings: Settings;
-  change: ChangeSettings;
   learned: Set<string>;
   markLearned: (key: string) => void;
   hammer: (lines: Line[]) => void;
@@ -40,7 +37,7 @@ function NoteText({ text }: { text: string }) {
 }
 
 export function Learn(props: Props) {
-  const { study, line, go, side, settings, change, learned, markLearned, hammer, exit } = props;
+  const { study, line, go, side, settings, learned, markLearned, hammer, exit } = props;
   const chapter = study.chapters.find(c => c.learn.includes(line))!;
   const place = chapter.learn.indexOf(line);
   const order = useMemo(() => readingOrder(study), [study]);
@@ -111,7 +108,6 @@ export function Learn(props: Props) {
       resize.disconnect();
       cg.destroy();
       boardEl.current?.replaceChildren();
-      hush();
     };
   }, [side]);
 
@@ -124,12 +120,6 @@ export function Learn(props: Props) {
     const timer = setTimeout(() => move(ply + 1), AUTO_MS);
     return () => clearTimeout(timer);
   }, [line, ply, stepping]);
-
-  // Every note is read every time, including ones an earlier line already covered.
-  useEffect(() => {
-    if (settings.readAloud && note) speak(note);
-    else hush();
-  }, [line, ply, settings.readAloud]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -163,11 +153,6 @@ export function Learn(props: Props) {
             {study.chapters.length > 1 && shown ? `${chapter.name} · ` : ''}Line {place + 1} of {chapter.learn.length}
             {learned.has(line.key) && !done ? ' · read before' : ''}
           </p>
-          {canSpeak && (
-            <button id="read-aloud" aria-pressed={settings.readAloud} onClick={() => change({ readAloud: !settings.readAloud })}>
-              Voice {settings.readAloud ? 'on' : 'off'}
-            </button>
-          )}
         </div>
         <i className="bar">
           <i style={{ width: `${(100 * ply) / steps.length}%` }} />

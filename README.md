@@ -8,10 +8,10 @@ Load a PGN, pick your lines, and replay them as many times as you like. No accou
 
 Load a Lichess study link, a PGN or a file, then go to one of two rooms:
 
-- **Learn** walks through each line with the author's notes and arrows, and can read them aloud.
+- **Learn** walks through each line with the author's notes and arrows.
 - **Hammer** loops the lines you pick, as many times as you like.
 
-New users are offered [The Ponziani Guide](https://lichess.org/study/LLGCk9Bp) by fuxia, downloaded from Lichess when opened. A library of several studies, offline install and the Android app come in later milestones.
+New users are offered [The Ponziani Guide](https://lichess.org/study/LLGCk9Bp) by fuxia, downloaded from Lichess when opened. Studies live in a library on your device. You choose chapters and side before adding one, and can refresh it from Lichess without losing progress. Spaced review, offline install and the Android app come in later milestones.
 
 Keys in Hammer: `R` restarts the line, `H` gives a hint, `Esc` exits. In Learn: left and right arrows step through.
 

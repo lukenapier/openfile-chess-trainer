@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Hammer, type HammerOptions } from '../src/core/hammer';
-import { spoken, studyId } from '../src/core/notes';
+import { studyId } from '../src/core/notes';
+import { describeUpdate, makeStudy, parseSaved, upgradeKeys } from '../src/core/library';
 import { branchPly, linesFromPgn, moveText } from '../src/core/lines';
 import { pickedKeys } from '../src/core/picks';
 import { autoHint, mastery } from '../src/core/mastery';
@@ -90,10 +91,7 @@ describe('notes and chapters', () => {
   it('marks games and drops bare divider chapters', () => {
     expect(study.chapters.map(c => [c.name, c.game])).toEqual([['One', false], ['Game', true]]);
   });
-  it('reads notes as speech and finds study links', () => {
-    expect(spoken('→ Play Nf3, then Bxc6+ and O-O. See https://lichess.org/abc')).toBe(
-      'Play knight f3, then bishop takes c6 check and castles. See',
-    );
+  it('finds study links', () => {
     expect(studyId(' https://lichess.org/study/LLGCk9Bp/p4clScVW ')).toBe('LLGCk9Bp');
     expect(studyId('1. e4 e5')).toBeUndefined();
   });
@@ -145,6 +143,40 @@ describe('Hammer', () => {
     h.play('a2a3');
     h.skip();
     expect(h).toMatchObject({ reps: 1, cleanReps: 0, finished: true });
+  });
+});
+
+describe('library', () => {
+  const chapter = (id: string, moves: string) =>
+    `[Event "S: ${id}"]\n[StudyName "S"]\n[ChapterName "${id}"]\n[ChapterURL "https://lichess.org/study/abcdEFGH/${id}"]\n[Orientation "black"]\n\n${moves} *\n\n`;
+  const one = chapter('chapter1', '1. e4 e5 2. Nf3 Nc6');
+  const two = chapter('chapter2', '1. d4 d5 2. c4 e6');
+
+  it('gives a study one entry per side and remembers its orientation', () => {
+    expect(makeStudy(one, 'black', []).id).toBe('abcdEFGH-black');
+    expect(makeStudy(one, 'white', []).id).toBe('abcdEFGH-white');
+    expect(linesFromPgn(one, 'white').orientation).toBe('black');
+  });
+  it('leaves out skipped chapters', () => {
+    const saved = makeStudy(one + two, 'black', ['chapter1']);
+    expect(saved.learnKeys).toHaveLength(1);
+    expect(parseSaved(saved).chapters.map(c => c.name)).toEqual(['chapter2']);
+  });
+  it('refreshing keeps picks, and keys survive reordered chapters', () => {
+    const before = { ...makeStudy(one, 'black', []), room: 'hammer' as const };
+    before.picked = [...before.learnKeys];
+    const after = makeStudy(two + one, 'black', [], before);
+    expect(after).toMatchObject({ room: 'hammer', picked: before.picked });
+    expect(after.learnKeys).toContain(before.learnKeys[0]);
+    expect(pickedKeys(parseSaved(after), after.picked).size).toBe(1);
+    expect(describeUpdate(before, after)).toBe('Updated. 1 line added.');
+    expect(describeUpdate(after, before)).toBe('Updated. 1 line removed.');
+    expect(describeUpdate(before, before)).toBe('Already up to date.');
+  });
+  it('upgrades keys from the first playtest builds', () => {
+    const study = linesFromPgn(one + two, 'black');
+    const key = study.chapters[1].learn[0].key;
+    expect(upgradeKeys(study, [`1-${key.split('-')[1]}`, 'other'])).toEqual([key, 'other']);
   });
 });
 
