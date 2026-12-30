@@ -2,7 +2,11 @@ package io.github.lukenapier.openfile;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.view.Window;
 import androidx.activity.result.ActivityResult;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -10,9 +14,9 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-/** Opens Lichess's study pages inside the app, and receives links shared from other apps. */
-@CapacitorPlugin(name = "Lichess")
-public class LichessPlugin extends Plugin {
+/** The native parts of the app: Lichess's study pages, links shared from other apps, and the system bars. */
+@CapacitorPlugin(name = "Openfile")
+public class OpenfilePlugin extends Plugin {
 
     @Override
     public void load() {
@@ -41,6 +45,24 @@ public class LichessPlugin extends Plugin {
             answer.put("id", result.getData().getStringExtra(LichessActivity.EXTRA_STUDY));
         }
         call.resolve(answer);
+    }
+
+    /**
+     * Colours what's behind the status and navigation bars, and picks icons that show up on it.
+     * The page only reaches under the bars on recent WebViews; on the rest, this is what's seen there.
+     */
+    @PluginMethod
+    public void paintBars(PluginCall call) {
+        int color = Color.parseColor(call.getString("color", "#0e3b2e"));
+        boolean light = Color.luminance(color) > 0.4;
+        getActivity().runOnUiThread(() -> {
+            Window window = getActivity().getWindow();
+            window.getDecorView().setBackgroundColor(color);
+            WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(window, window.getDecorView());
+            bars.setAppearanceLightStatusBars(light);
+            bars.setAppearanceLightNavigationBars(light);
+            call.resolve();
+        });
     }
 
     private void passOnSharedText(Intent intent) {

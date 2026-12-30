@@ -1,5 +1,5 @@
 import { App as NativeApp } from '@capacitor/app';
-import { Capacitor, registerPlugin, SystemBars, SystemBarsStyle, type PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 
@@ -7,19 +7,20 @@ import { Share } from '@capacitor/share';
 export const isApp = Capacitor.isNativePlatform();
 const embedded = window.self !== window.top;
 
-interface LichessPlugin {
+interface OpenfilePlugin {
+  paintBars(options: { color: string }): Promise<void>;
   browse(options: { url: string }): Promise<{ id?: string }>;
   addListener(name: 'shared', run: (data: { text: string }) => void): Promise<PluginListenerHandle>;
 }
-const Lichess = registerPlugin<LichessPlugin>('Lichess');
+const Native = registerPlugin<OpenfilePlugin>('Openfile');
 
 /** Opens Lichess inside the Android app. Resolves to a study id if one was picked. */
-export const browseLichess = async (url: string): Promise<string | undefined> => (await Lichess.browse({ url })).id;
+export const browseLichess = async (url: string): Promise<string | undefined> => (await Native.browse({ url })).id;
 
 /** Text shared to the Android app from elsewhere, including whatever opened it. */
 export function onShared(run: (text: string) => void): () => void {
   if (!isApp) return () => {};
-  const listening = Lichess.addListener('shared', data => run(data.text));
+  const listening = Native.addListener('shared', data => run(data.text));
   return () => void listening.then(l => l.remove());
 }
 
@@ -46,9 +47,15 @@ export async function saveFile(name: string, text: string, type: string): Promis
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** Dark or light status bar icons, to suit whatever is behind them. */
-export function setBarIcons(dark: boolean): void {
-  if (isApp) void SystemBars.setStyle({ style: dark ? SystemBarsStyle.Light : SystemBarsStyle.Dark });
+/** Matches the phone's status and navigation bars to the current screen. */
+export function matchBars(): void {
+  if (!isApp) return;
+  const solid = [document.querySelector('main'), document.body, document.documentElement]
+    .map(e => (e ? getComputedStyle(e).backgroundColor : ''))
+    .find(c => /^rgb\(/.test(c));
+  if (!solid) return;
+  const hex = solid.match(/\d+/g)!.slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0'));
+  void Native.paintBars({ color: `#${hex.join('')}` });
 }
 
 /** Presses whichever button on screen means "back". Returns false on the home screen. */

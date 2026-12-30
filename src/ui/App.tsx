@@ -27,7 +27,7 @@ import { LearnRoom, nextToLearn } from './LearnRoom';
 import { LineSheet } from './LineSheet';
 import { Mix } from './Mix';
 import { installPieces } from './pieces';
-import { onShared, saveFile, setBarIcons } from './platform';
+import { onShared, saveFile, matchBars } from './platform';
 import { Preview } from './Preview';
 import { SettingsPage } from './SettingsPage';
 import { setVolume } from './sound';
@@ -112,11 +112,7 @@ function Main({ startAgain }: { startAgain: () => void }) {
       }),
     [],
   );
-  useEffect(() => {
-    const learning = playing ? playing.room === 'learn' : screen === 'learn';
-    const onCoral = !playing && screen === 'home';
-    setBarIcons(onCoral || settings.look === 'light' || (learning && settings.look !== 'dark'));
-  }, [playing, screen, settings.look]);
+  useEffect(matchBars, [playing, screen, draft, settings.look]);
   useEffect(() => installPieces(settings.pieces), [settings.pieces]);
   useEffect(() => void store.saveProgress(progress), [progress]);
   useEffect(() => void store.saveMemory(memory), [memory]);

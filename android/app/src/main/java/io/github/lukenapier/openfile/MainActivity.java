@@ -8,7 +8,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        registerPlugin(LichessPlugin.class);
+        registerPlugin(OpenfilePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

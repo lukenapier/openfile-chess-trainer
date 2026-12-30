@@ -21,7 +21,10 @@ const browser = await playwright[engine].launch();
 const page = await browser.newPage({ viewport: { width: 412, height: 839 } });
 page.setDefaultTimeout(8000);
 const errors = [];
-page.on('pageerror', e => errors.push(e.message));
+page.on('pageerror', e => {
+  // A harmless notice, not a fault: the board resized during a resize, and is redrawn on the next frame.
+  if (!e.message.startsWith('ResizeObserver loop')) errors.push(e.message);
+});
 
 const click = async square => {
   const box = await page.locator('.board').boundingBox();

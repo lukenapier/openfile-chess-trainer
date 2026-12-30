@@ -41,13 +41,20 @@ const step = async (name, run) => {
     failed++;
     console.log('FAIL', name, '\n', e.message);
     await shot('failed').catch(() => {});
-    console.log((await sh('logcat -b crash -d -t 60')).slice(-5000));
+    const crash = await sh('logcat -b crash -d -t 200');
+    if (crash.includes(pkg)) console.log(crash.slice(-5000));
     const pid = (await sh(`pidof ${pkg}`)).trim();
-    if (pid) console.log((await sh(`logcat -d -t 60 --pid=${pid}`)).slice(-5000));
+    if (pid) console.log((await sh(`logcat -d -t 60 --pid=${pid} Capacitor:V Capacitor/Console:V AndroidRuntime:V '*:S'`)).slice(-2500));
     // Start the next check from the home screen.
     await sh(`am force-stop ${pkg}`);
     page = await open();
   }
+};
+/** Where the page starts on the screen: older WebViews sit below the status bar. */
+let webTop = 0;
+const findWebTop = async () => {
+  await sh('uiautomator dump /sdcard/ui.xml');
+  webTop = Number((await sh('cat /sdcard/ui.xml')).match(/class="android.webkit.WebView"[^>]*bounds="\[\d+,(\d+)\]/)?.[1] ?? 0);
 };
 /** Taps a square with a real finger-down, finger-up. */
 const tapSquare = async (page, square) => {
@@ -56,7 +63,21 @@ const tapSquare = async (page, square) => {
     const z = r.width / 8;
     return { x: (r.x + (s.charCodeAt(0) - 96.5) * z) * devicePixelRatio, y: (r.y + (8.5 - Number(s[1])) * z) * devicePixelRatio };
   }, square);
-  await device.input.tap(at);
+  await sh(`input tap ${Math.round(at.x)} ${Math.round(at.y + webTop)}`);
+};
+
+/** Finds a native button by its id and taps the middle of it. */
+const tapNative = async id => {
+  for (let tries = 0; tries < 10; tries++) {
+    await sh('uiautomator dump /sdcard/ui.xml');
+    const node = (await sh('cat /sdcard/ui.xml')).match(new RegExp(`${pkg}:id/${id}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`));
+    if (node) {
+      const [left, top, right, bottom] = node.slice(1).map(Number);
+      return sh(`input tap ${(left + right) / 2} ${(top + bottom) / 2}`);
+    }
+    await wait(1000);
+  }
+  throw new Error(`${id} isn't on screen`);
 };
 
 await device.installApk(readFileSync(process.argv[2]));
@@ -71,7 +92,9 @@ await step('opens', async () => {
 });
 await step('keeps clear of the status bar', async () => {
   const top = await page.evaluate(() => document.querySelector('h1').getBoundingClientRect().top);
+  const hidden = await page.evaluate(() => screen.height - innerHeight);
   assert(top > 30, `title starts at ${top}px`);
+  return `page is ${hidden}px shorter than the screen`;
 });
 await step('imports a PGN and trains with touch', async () => {
   await page.click('#find');
@@ -80,7 +103,8 @@ await step('imports a PGN and trains with touch', async () => {
   await page.click('#add');
   await page.click('#room-hammer');
   await page.click('#hammer');
-  await wait(600);
+  await wait(2000);
+  await findWebTop();
   for (let rep = 0; rep < 3; rep++) {
     for (const square of ['e2', 'e4', 'g1', 'f3', 'f1', 'c4']) {
       await tapSquare(page, square);
@@ -89,6 +113,7 @@ await step('imports a PGN and trains with touch', async () => {
     await wait(500);
   }
   await shot('hammer');
+  console.log(`     page starts ${webTop}px down`);
   assert.equal((await page.textContent('#reps')).trim(), '3');
 });
 await step('back button steps back through the app', async () => {
@@ -110,7 +135,6 @@ await step('opens a study shared from another app', async () => {
 await step('imports from the Lichess page inside the app', async () => {
   await page.click('#find');
   await page.click('button.second:has-text("Popular")');
-  await device.wait({ res: `${pkg}:id/lichess_close` });
   await wait(6000);
   await shot('lichess');
   const views = device.webViews();
@@ -120,7 +144,7 @@ await step('imports from the Lichess page inside the app', async () => {
   const status = (await lichess.goto('https://lichess.org/study/LLGCk9Bp'))?.status();
   await wait(4000);
   await shot('lichess-study');
-  await device.tap({ res: `${pkg}:id/lichess_import` });
+  await tapNative('lichess_import');
   await page.waitForSelector('#add', { timeout: 40_000 });
   await page.click('#back');
   return `Lichess answered ${status}`;
