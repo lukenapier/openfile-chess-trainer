@@ -1,8 +1,16 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { linesFromPgn } from '../core/lines';
+import { browseLichess, isApp } from './platform';
 import { fetchStudiesBy, fetchStudy, studyId, type StudyListing } from '../core/notes';
 
 const openings = ['Ponziani', 'Italian Game', 'Ruy Lopez', 'London System', 'Queen’s Gambit', 'Sicilian Defense', 'Caro-Kann', 'French Defense', 'King’s Indian'];
+
+const places: [string, string][] = [
+  ['Popular', 'https://lichess.org/study/all/popular'],
+  ['Staff picks', 'https://lichess.org/study/staff-picks'],
+  ['Newest', 'https://lichess.org/study/all/newest'],
+  ...openings.map((o): [string, string] => [o, `https://lichess.org/study/search?q=${encodeURIComponent(o.replace('’', "'"))}`]),
+];
 
 const playable = (pgn: string) =>
   linesFromPgn(pgn, 'white').lines.length > 0 || linesFromPgn(pgn, 'black').lines.length > 0;
@@ -42,6 +50,10 @@ export function Find({ shared, preview, back }: Props) {
     if (id) void load(id, 'text');
   }, [shared]);
 
+  const browse = async (url: string) => {
+    const id = await browseLichess(url);
+    if (id) await load(id, 'text');
+  };
   const lookUp = async () => {
     const wanted = name.trim();
     if (!wanted) return;
@@ -93,7 +105,7 @@ export function Find({ shared, preview, back }: Props) {
         />
         <label className="file">
           or choose a .pgn file
-          <input id="pgn-file" type="file" accept=".pgn,.txt,application/x-chess-pgn" onChange={e => void readFile(e.target.files?.[0])} />
+          <input id="pgn-file" type="file" accept={isApp ? undefined : '.pgn,.txt,application/x-chess-pgn'} onChange={e => void readFile(e.target.files?.[0])} />
         </label>
         <p className="status" role="status">
           {problem}
@@ -105,13 +117,23 @@ export function Find({ shared, preview, back }: Props) {
 
       <section>
         <h2>Browse Lichess</h2>
-        <p>These open Lichess’s own search. Copy a study’s link there and paste it above.</p>
+        <p>
+          {isApp
+            ? 'Open any study, then tap Import this study.'
+            : 'These open Lichess’s own search. Copy a study’s link there and paste it above.'}
+        </p>
         <div className="row">
-          {openings.map(o => (
-            <a key={o} className="second" href={`https://lichess.org/study/search?q=${encodeURIComponent(o.replace('’', "'"))}`} target="_blank" rel="noreferrer">
-              {o}
-            </a>
-          ))}
+          {places.map(([name, url]) =>
+            isApp ? (
+              <button key={name} className="second" disabled={!!busy} onClick={() => void browse(url)}>
+                {name}
+              </button>
+            ) : (
+              <a key={name} className="second" href={url} target="_blank" rel="noreferrer">
+                {name}
+              </a>
+            ),
+          )}
         </div>
       </section>
 

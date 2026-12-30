@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Openfile</string>
+    <string name="title_activity_main">Openfile</string>
+    <string name="package_name">io.github.lukenapier.openfile</string>
+    <string name="custom_url_scheme">io.github.lukenapier.openfile</string>
+    <string name="lichess_close">Close</string>
+    <string name="lichess_import">Import this study</string>
+</resources>

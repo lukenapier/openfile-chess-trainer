@@ -184,7 +184,10 @@ export function Learn(props: Props) {
       {settings.typedMoves && <MoveBox fen={shown?.fen ?? line.startFen} ready={usersTurn} play={(from, to) => live.current.onMove(from, to)} />}
 
       {done ? (
-        <nav className="ended">
+        <nav className="ended four">
+          <button id="exit" onClick={exit}>
+            Exit
+          </button>
           <button id="again" onClick={() => move(0, true)}>
             Again
           </button>

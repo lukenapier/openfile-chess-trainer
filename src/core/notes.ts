@@ -2,6 +2,9 @@
 export const studyId = (text: string): string | undefined =>
   /^(?:https?:\/\/)?(?:www\.)?lichess\.org\/study\/(\w{8})(?:[/?#.]\S*)?$/.exec(text.trim())?.[1];
 
+/** A study link anywhere in some text, such as a title and link shared from another app. */
+export const findStudyId = (text: string): string | undefined => /lichess\.org\/study\/(\w{8})(?!\w)/.exec(text)?.[1];
+
 /** Downloads a public study. Throws an Error whose message can be shown as it is. */
 export async function fetchStudy(id: string): Promise<string> {
   let response: Response;

@@ -14,7 +14,7 @@ import {
 import { linesFromPgn, withoutRepeats, type Line } from '../core/lines';
 import type { Progress } from '../core/mastery';
 import { remember, unscheduled, type Memory, type Outcome } from '../core/memory';
-import { fetchStudy, studyId } from '../core/notes';
+import { fetchStudy, findStudyId, studyId } from '../core/notes';
 import { pickedKeys } from '../core/picks';
 import { activeLines, interleave, planToday, type PlannedLine } from '../core/plan';
 import { missedSpot, solvedSpot, spotLines, type Spots } from '../core/spots';
@@ -27,7 +27,7 @@ import { LearnRoom, nextToLearn } from './LearnRoom';
 import { LineSheet } from './LineSheet';
 import { Mix } from './Mix';
 import { installPieces } from './pieces';
-import { saveFile } from './platform';
+import { onShared, saveFile, setBarIcons } from './platform';
 import { Preview } from './Preview';
 import { SettingsPage } from './SettingsPage';
 import { setVolume } from './sound';
@@ -68,6 +68,8 @@ function Main({ startAgain }: { startAgain: () => void }) {
   const [days, setDays] = useState(store.days);
   /** The line whose details are open. */
   const [sheet, setSheet] = useState<Line | null>(null);
+  /** A study link shared to the app from somewhere else. */
+  const [shared, setShared] = useState('');
   const [unsaved, setUnsaved] = useState(false);
   const sessions = useRef(0);
 
@@ -99,6 +101,22 @@ function Main({ startAgain }: { startAgain: () => void }) {
     root.dataset.board = settings.board;
     root.style.fontSize = `${settings.textSize * 100}%`;
   }, [settings]);
+  useEffect(
+    () =>
+      onShared(text => {
+        const id = findStudyId(text);
+        setShared(id ? `https://lichess.org/study/${id}` : text);
+        setPlaying(null);
+        setDraft(null);
+        setScreen('find');
+      }),
+    [],
+  );
+  useEffect(() => {
+    const learning = playing ? playing.room === 'learn' : screen === 'learn';
+    const onCoral = !playing && screen === 'home';
+    setBarIcons(onCoral || settings.look === 'light' || (learning && settings.look !== 'dark'));
+  }, [playing, screen, settings.look]);
   useEffect(() => installPieces(settings.pieces), [settings.pieces]);
   useEffect(() => void store.saveProgress(progress), [progress]);
   useEffect(() => void store.saveMemory(memory), [memory]);
@@ -127,6 +145,7 @@ function Main({ startAgain }: { startAgain: () => void }) {
     setScreen('study');
   };
   const preview = (pgn: string) => {
+    setShared('');
     setDraft({ pgn });
     setScreen('preview');
   };
@@ -252,8 +271,11 @@ function Main({ startAgain }: { startAgain: () => void }) {
         exit={() => setPlaying(null)}
       />
     );
-  const home = () => setScreen('home');
-  if (screen === 'find') return <Find shared="" preview={preview} back={home} />;
+  const home = () => {
+    setShared('');
+    setScreen('home');
+  };
+  if (screen === 'find') return <Find key={shared} shared={shared} preview={preview} back={home} />;
   if (screen === 'mix')
     return (
       <Mix studies={studies} memory={memory} back={home} start={lines => play({ title: 'Shuffle', order: 'shuffle', ...find(lines) })} />

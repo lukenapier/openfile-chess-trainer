@@ -1,0 +1,9 @@
+{
+  "appId": "io.github.lukenapier.openfile",
+  "appName": "Openfile",
+  "webDir": "dist",
+  "backgroundColor": "#0e3b2e",
+  "plugins": {
+    "SystemBars": { "style": "DARK", "initialViewportFitValueHint": "cover" }
+  }
+}

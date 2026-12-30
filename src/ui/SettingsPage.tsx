@@ -3,7 +3,7 @@ import { readBackup, type Backup } from '../core/backup';
 import type { Settings } from '../core/store';
 import type { ChangeSettings } from './App';
 import { Choice, Feel, Toggle } from './controls';
-import { canSaveFiles } from './platform';
+import { canSaveFiles, isApp } from './platform';
 
 interface Props {
   settings: Settings;
@@ -129,7 +129,7 @@ export function SettingsPage({ settings, change, save, restore, back }: Props) {
             <input
               id="restore-file"
               type="file"
-              accept=".json,application/json"
+              accept={isApp ? undefined : '.json,application/json'}
               onChange={e => {
                 const file = e.target.files?.[0];
                 setFound(null);

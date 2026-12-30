@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Hammer, type HammerOptions } from '../src/core/hammer';
-import { studyId } from '../src/core/notes';
+import { findStudyId, studyId } from '../src/core/notes';
 import { describeUpdate, makeStudy, parseSaved, upgradeKeys } from '../src/core/library';
 import { branchPly, linesFromPgn, moveText } from '../src/core/lines';
 import { isDue, recall, remember, strength, unscheduled } from '../src/core/memory';
@@ -97,6 +97,8 @@ describe('notes and chapters', () => {
   it('finds study links', () => {
     expect(studyId(' https://lichess.org/study/LLGCk9Bp/p4clScVW ')).toBe('LLGCk9Bp');
     expect(studyId('1. e4 e5')).toBeUndefined();
+    expect(findStudyId('Look at this! https://lichess.org/study/LLGCk9Bp/p4clScVW')).toBe('LLGCk9Bp');
+    expect(findStudyId('https://lichess.org/study/search?q=x')).toBeUndefined();
   });
 });
 
