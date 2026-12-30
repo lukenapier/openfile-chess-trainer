@@ -17,7 +17,7 @@ Keys in Hammer: `R` restarts the line, `H` gives a hint, `Esc` exits. In Learn: 
 
 ## Run it
 
-Needs Node 22 or newer.
+Needs Node 24 or newer.
 
 ```sh
 npm install
