@@ -1,6 +1,7 @@
 import type { Color } from 'chessops/types';
 import { useState } from 'react';
 import type { ParsedPgn } from '../core/lines';
+import { canSaveFiles } from './platform';
 import type { Progress } from '../core/mastery';
 
 interface Props {
@@ -13,14 +14,17 @@ interface Props {
   /** Resolves to a sentence about what changed. */
   refresh: () => Promise<string>;
   edit: () => void;
+  savePgn: () => void;
+  reset: () => void;
   remove: () => void;
   back: () => void;
 }
 
-export function Study({ study, side, learned, progress, unsaved, enter, refresh, edit, remove, back }: Props) {
+export function Study({ study, side, learned, progress, unsaved, enter, refresh, edit, savePgn, reset, remove, back }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [removing, setRemoving] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const all = study.chapters.flatMap(c => c.learn);
   const read = all.filter(l => learned.has(l.key)).length;
   const ids = new Set(study.lines.map(l => l.id));
@@ -104,6 +108,24 @@ export function Study({ study, side, learned, progress, unsaved, enter, refresh,
             )}
             <button id="edit" className="plain" onClick={edit}>
               Change chapters or side
+            </button>
+            {canSaveFiles && (
+              <button id="save-pgn" className="plain" onClick={savePgn}>
+                Save as PGN
+              </button>
+            )}
+            <button
+              id="reset"
+              className="plain"
+              onClick={() => {
+                if (resetting) {
+                  reset();
+                  setMessage('Progress reset.');
+                }
+                setResetting(!resetting);
+              }}
+            >
+              {resetting ? 'Tap again to reset all progress here' : 'Reset progress'}
             </button>
             <button id="remove" className="plain" onClick={() => setRemoving(true)}>
               Remove

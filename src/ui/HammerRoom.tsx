@@ -1,9 +1,11 @@
-import type { Chapter, ParsedPgn } from '../core/lines';
+import { useState } from 'react';
+import type { Chapter, Line, ParsedPgn } from '../core/lines';
 import type { Progress } from '../core/mastery';
+import { strength, whenDue, type Memory } from '../core/memory';
 import { pickedKeys } from '../core/picks';
 import type { Settings } from '../core/store';
 import type { ChangeSettings } from './App';
-import { ChapterList, ChapterRow } from './chapters';
+import { ChapterList, ChapterRow, Search } from './chapters';
 import { Choice, Feel, Level } from './controls';
 
 interface Props {
@@ -11,6 +13,10 @@ interface Props {
   /** Keys ticked last time, or null if nobody has chosen yet. */
   saved: string[] | null;
   pick: (keys: string[]) => void;
+  off: string[];
+  memory: Record<string, Memory>;
+  /** Opens a line's details. */
+  show: (line: Line) => void;
   settings: Settings;
   change: ChangeSettings;
   progress: Record<string, Progress>;
@@ -18,8 +24,12 @@ interface Props {
   back: () => void;
 }
 
-export function HammerRoom({ study, saved, pick, settings, change, progress, start, back }: Props) {
-  const picked = pickedKeys(study, saved);
+export function HammerRoom({ study, saved, pick, off, memory, show, settings, change, progress, start, back }: Props) {
+  const picked = pickedKeys(study, saved, off);
+  const gone = new Set(off);
+  const usable = study.lines.filter(l => !gone.has(l.key)).map(l => l.key);
+  const [search, setSearch] = useState('');
+  const now = Date.now();
   const count = picked.size;
   const set = (keys: string[], on: boolean) => {
     const next = new Set(picked);
@@ -28,11 +38,12 @@ export function HammerRoom({ study, saved, pick, settings, change, progress, sta
   };
 
   const row = (chapter: Chapter, startOpen: boolean) => {
-    const keys = chapter.drill.map(l => l.key);
+    const keys = chapter.drill.map(l => l.key).filter(k => !gone.has(k));
     const on = keys.filter(k => picked.has(k)).length;
     return (
       <ChapterRow
-        key={keys[0]}
+        key={chapter.key}
+        search={search}
         chapter={chapter}
         lines={chapter.drill}
         startOpen={startOpen}
@@ -40,7 +51,8 @@ export function HammerRoom({ study, saved, pick, settings, change, progress, sta
           <input
             type="checkbox"
             aria-label={`All of ${chapter.name}`}
-            checked={on === keys.length}
+            checked={on === keys.length && on > 0}
+            disabled={!keys.length}
             ref={el => {
               if (el) el.indeterminate = on > 0 && on < keys.length;
             }}
@@ -49,16 +61,29 @@ export function HammerRoom({ study, saved, pick, settings, change, progress, sta
         }
         status={`${on} of ${keys.length} picked`}
         line={(line, text) => (
-          <label>
+          <div className="pair">
+          <label className={gone.has(line.key) ? 'off' : undefined}>
             <input
               type="checkbox"
               id={`line-${line.key}`}
               checked={picked.has(line.key)}
+              disabled={gone.has(line.key)}
               onChange={e => set([line.key], e.target.checked)}
             />
-            <span className="moves">{text}</span>
+            <span className="moves">
+              {text}
+              {memory[line.id] && !gone.has(line.key) && (
+                <small>
+                  {strength(memory[line.id], now)}, back {whenDue(memory[line.id], now)}
+                </small>
+              )}
+            </span>
             <Level clean={progress[line.id]?.clean ?? 0} />
           </label>
+          <button className="more" aria-label={`Details for ${text}`} onClick={() => show(line)}>
+            ⋯
+          </button>
+          </div>
         )}
       />
     );
@@ -73,9 +98,9 @@ export function HammerRoom({ study, saved, pick, settings, change, progress, sta
         <h1>Hammer</h1>
         <div className="picks">
           <p>
-            {count} of {study.lines.length} lines picked
+            {count} of {usable.length} lines picked
           </p>
-          <button id="all" className="plain" disabled={count === study.lines.length} onClick={() => pick(study.lines.map(l => l.key))}>
+          <button id="all" className="plain" disabled={count === usable.length} onClick={() => pick(usable)}>
             Select all
           </button>
           <button id="none" className="plain" disabled={!count} onClick={() => pick([])}>
@@ -83,6 +108,7 @@ export function HammerRoom({ study, saved, pick, settings, change, progress, sta
           </button>
         </div>
       </header>
+      <Search value={search} onChange={setSearch} />
       <ChapterList study={study} row={row} />
       <section className="options">
         <h2>Options</h2>
@@ -96,6 +122,16 @@ export function HammerRoom({ study, saved, pick, settings, change, progress, sta
             [10, '10'],
             [25, '25'],
             [100, '100'],
+          ]}
+        />
+        <Choice
+          id="order"
+          label="Order"
+          value={settings.shuffled ? 'shuffle' : 'turn'}
+          onChange={v => change({ shuffled: v === 'shuffle' })}
+          options={[
+            ['turn', 'In turn'],
+            ['shuffle', 'Shuffled'],
           ]}
         />
         <Choice

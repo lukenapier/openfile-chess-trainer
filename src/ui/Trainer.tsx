@@ -1,14 +1,16 @@
 import type { Key } from '@lichess-org/chessground/types';
-import type { Color } from 'chessops/types';
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Hammer } from '../core/hammer';
-import { branchPly, moveText, type Line, type Step } from '../core/lines';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { Hammer, type HammerOptions } from '../core/hammer';
+import { moveText, type Line, type Step } from '../core/lines';
 import { autoHint, mastery, type Progress } from '../core/mastery';
+import type { Memory, Outcome } from '../core/memory';
+import { spotKey } from '../core/spots';
 import type { ReplySpeed, Settings } from '../core/store';
 import type { ChangeSettings } from './App';
-import { createBoard, moveUci, playArrow, showPosition } from './board';
+import { createBoard, lichessBoard, moveUci, playArrow, showPosition } from './board';
 import { burst } from './burst';
 import { Feel, Level } from './controls';
+import { MoveBox } from './MoveBox';
 import { buzz, sound } from './sound';
 
 const REPLY_MS: Record<ReplySpeed, number> = { instant: 0, quick: 170, steady: 480 };
@@ -16,28 +18,41 @@ const REPLY_MS: Record<ReplySpeed, number> = { instant: 0, quick: 170, steady: 4
 const NEXT_REP_MS = 340;
 
 interface Props {
+  /** Shown when the session ends. */
+  title: string;
   lines: Line[];
-  course: Line[];
-  side: Color;
+  /** Every line in play, so other study moves can be recognised. */
+  known: Line[];
+  order: HammerOptions['order'];
   settings: Settings;
   change: ChangeSettings;
   progress: Record<string, Progress>;
-  record: (id: string, clean: boolean) => void;
+  memory: Record<string, Memory>;
+  record: (line: Line, outcome: Outcome) => void;
+  /** A wrong move, keyed by line and ply. */
+  onMiss: (spot: string) => void;
   exit: () => void;
 }
 
 export function Trainer(props: Props) {
-  const { lines, course, side, settings, change, progress, exit } = props;
+  const { title, lines, known, order, settings, change, progress, exit } = props;
+  const recalling = order === 'recall';
   const [hammer] = useState(
     () =>
-      new Hammer(lines, course, side, {
-        target: settings.target,
-        fromBranch: settings.fromBranch,
+      new Hammer(lines, known, {
+        target: recalling ? 0 : settings.target,
+        // Recalling a line means all of it, from the first move.
+        fromBranch: !recalling && settings.fromBranch,
+        order,
       }),
   );
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [panel, setPanel] = useState<'done' | 'options' | null>(null);
   const [message, setMessage] = useState('');
+  const [why, setWhy] = useState('');
+  const [heard, setHeard] = useState('');
+  /** How far into the line the board is showing, while looking back. */
+  const [peeking, setPeeking] = useState<number | null>(null);
   const boardEl = useRef<HTMLDivElement>(null);
   const frameEl = useRef<HTMLDivElement>(null);
   const canvasEl = useRef<HTMLCanvasElement>(null);
@@ -45,13 +60,18 @@ export function Trainer(props: Props) {
   // Timers and board callbacks outlive a render, so they read the latest props here.
   const live = useRef(props);
   live.current = props;
-  const game = useRef<{ restart: () => void; hint: () => void; more: () => void }>(null);
+  const game = useRef<{ restart: () => void; hint: () => void; more: () => void; peek: (by: number) => void; type: (from: Key, to: Key) => void }>(null);
 
   useEffect(() => {
-    const cg = createBoard(boardEl.current!, side, onUserMove);
+    const cg = createBoard(boardEl.current!, hammer.side, onUserMove);
     let timer = 0;
     let missed = false;
     let hinted = 0;
+    let repMissed = false;
+    let peek: number | null = null;
+    // Judged once per rep start: a new line shows its moves the first time through only.
+    let introduce = false;
+    const met = new Set<string>();
     const later = (ms: number, run: () => void) => {
       clearTimeout(timer);
       if (ms) timer = window.setTimeout(run, ms);
@@ -62,7 +82,14 @@ export function Trainer(props: Props) {
     function showShapes() {
       const step = hammer.usersTurn ? hammer.next : undefined;
       if (!step) return cg.setAutoShapes([]);
-      const auto = live.current.settings.fadingHints ? autoHint(cleanReps()) : 'none';
+      const auto = recalling
+        ? introduce
+          ? 'move'
+          : 'none'
+        : live.current.settings.fadingHints
+          ? autoHint(cleanReps())
+          : 'none';
+      if (auto !== 'none') hammer.aided = true;
       if (missed || hinted > 1 || auto === 'move') cg.setAutoShapes([playArrow(step)]);
       else if (hinted || auto === 'piece') cg.setAutoShapes([playArrow(step, false)]);
       else cg.setAutoShapes([]);
@@ -74,7 +101,7 @@ export function Trainer(props: Props) {
         cg,
         hammer.fen,
         last,
-        hammer.finished ? undefined : side,
+        hammer.finished ? undefined : hammer.side,
         hammer.usersTurn,
         live.current.settings.motion,
       );
@@ -84,6 +111,11 @@ export function Trainer(props: Props) {
     function begin() {
       missed = false;
       hinted = 0;
+      repMissed = false;
+      introduce = !live.current.memory[hammer.line.id] && !met.has(hammer.line.id) && !hammer.line.id.includes(':');
+      met.add(hammer.line.id);
+      stopPeeking();
+      if (cg.state.orientation !== hammer.side) cg.set({ orientation: hammer.side });
       cg.cancelMove();
       cg.cancelPremove();
       const before = hammer.ply ? hammer.line.steps[hammer.ply - 1] : undefined;
@@ -96,6 +128,7 @@ export function Trainer(props: Props) {
       const step = hammer.reply();
       if (!step) return;
       sound.reply(step.capture);
+      setHeard(`${step.color === 'white' ? 'White' : 'Black'} plays ${step.san}. Your move.`);
       sync(step);
       if (cg.state.premovable.current) cg.playPremove();
     }
@@ -108,6 +141,7 @@ export function Trainer(props: Props) {
         missed = false;
         hinted = 0;
         setMessage('');
+        setWhy('');
         sound.move(hammer.run, hammer.combo, result.step.capture);
         buzz(live.current.settings.vibration, result.step.capture ? 16 : 9);
         sync(result.step);
@@ -124,9 +158,13 @@ export function Trainer(props: Props) {
     function miss(expected: Step) {
       const rule = live.current.settings.onMistake;
       missed = true;
+      repMissed = true;
+      live.current.onMiss(hammer.line.id.includes(':') ? hammer.line.id : spotKey(hammer.line.id, hammer.ply));
       sound.miss();
       buzz(live.current.settings.vibration, [12, 40, 12]);
-      setMessage(`The move is ${expected.san}`);
+      setMessage(`The move is ${expected.san}.`);
+      // Knowing why a move is right makes it stick better than seeing it again.
+      setWhy(expected.note.split('\n')[0]);
       if (live.current.settings.motion)
         frameEl.current?.animate(
           [{ transform: 'translateX(-5px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }],
@@ -153,8 +191,8 @@ export function Trainer(props: Props) {
 
     function finish(step: Step) {
       const before = mastery(cleanReps()).level;
-      const levelled = hammer.clean && mastery(cleanReps() + 1).level > before;
-      live.current.record(hammer.line.id, hammer.clean);
+      const levelled = !hammer.line.id.includes(':') && hammer.clean && mastery(cleanReps() + 1).level > before;
+      live.current.record(hammer.line, repMissed ? 'missed' : hammer.aided ? 'helped' : 'recalled');
       sound.finish(hammer.cleanReps, hammer.clean);
       if (levelled) sound.levelUp();
       buzz(live.current.settings.vibration, levelled ? [20, 40, 20, 40, 30] : [14, 30, 22]);
@@ -182,8 +220,8 @@ export function Trainer(props: Props) {
       const file = square.charCodeAt(0) - 97;
       const rank = Number(square[1]) - 1;
       return {
-        x: ((side === 'white' ? file : 7 - file) + 0.5) * size,
-        y: ((side === 'white' ? 7 - rank : rank) + 0.5) * size,
+        x: ((hammer.side === 'white' ? file : 7 - file) + 0.5) * size,
+        y: ((hammer.side === 'white' ? 7 - rank : rank) + 0.5) * size,
         size,
       };
     }
@@ -205,7 +243,28 @@ export function Trainer(props: Props) {
       ).onfinish = () => el.remove();
     }
 
+    function stopPeeking() {
+      peek = null;
+      setPeeking(null);
+    }
+
     game.current = {
+      peek(by) {
+        // Only while it's the user's move, so nothing is about to happen underneath.
+        if (!hammer.usersTurn) return;
+        const to = Math.min(Math.max((peek ?? hammer.ply) + by, 0), hammer.ply);
+        if (to === hammer.ply) {
+          stopPeeking();
+          sync(hammer.line.steps[hammer.ply - 1]);
+          return;
+        }
+        peek = to;
+        setPeeking(to);
+        const last = hammer.line.steps[to - 1];
+        showPosition(cg, last?.fen ?? hammer.line.startFen, last, undefined, false, live.current.settings.motion);
+        cg.setAutoShapes([]);
+      },
+      type: onUserMove,
       restart() {
         // While the target panel is up there is no rep to restart.
         if (hammer.targetHit && hammer.finished) return;
@@ -213,10 +272,11 @@ export function Trainer(props: Props) {
         if (hammer.finished) hammer.nextRep();
         else hammer.restart();
         setMessage('');
+        setWhy('');
         begin();
       },
       hint() {
-        if (!hammer.usersTurn) return;
+        if (!hammer.usersTurn || peek !== null) return;
         hinted++;
         hammer.usedHint();
         showShapes();
@@ -237,11 +297,12 @@ export function Trainer(props: Props) {
       cg.destroy();
       boardEl.current?.replaceChildren();
     };
-  }, [hammer, side]);
+  }, [hammer]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.target instanceof HTMLInputElement) return;
       if (panel) {
         if (e.key === 'Escape') panel === 'done' ? exit() : setPanel(null);
         return;
@@ -249,6 +310,8 @@ export function Trainer(props: Props) {
       const key = e.key.toLowerCase();
       if (key === 'r') game.current?.restart();
       else if (key === 'h') game.current?.hint();
+      else if (key === 'arrowleft') game.current?.peek(-1);
+      else if (key === 'arrowright') game.current?.peek(1);
       else if (key === 'escape') exit();
       else return;
       e.preventDefault();
@@ -258,12 +321,14 @@ export function Trainer(props: Props) {
   }, [panel, exit]);
 
   const line = hammer.line;
-  const text = useMemo(() => moveText(line, branchPly(line, course)), [line, course]);
+  // Only what's been played: showing the rest of the line would give the answers away.
+  const from = Math.max(0, hammer.ply - 6);
+  const text = hammer.ply ? moveText({ ...line, steps: line.steps.slice(0, hammer.ply) }, from) : line.chapter;
   const heat = Math.min(hammer.combo / 40, 1);
   const accuracy = hammer.moves + hammer.misses ? Math.round((100 * hammer.moves) / (hammer.moves + hammer.misses)) : 100;
 
   return (
-    <main className="train hammer-room" style={{ '--heat': heat } as React.CSSProperties}>
+    <main className="train hammer-room" data-line={line.chapter} style={{ '--heat': heat } as React.CSSProperties}>
       <div className="frame" ref={frameEl}>
         <div className="board" ref={boardEl} />
         <canvas ref={canvasEl} aria-hidden="true" />
@@ -272,9 +337,9 @@ export function Trainer(props: Props) {
       <div className="hud">
         <div className="count">
           <b id="reps" ref={countEl}>
-            {hammer.reps}
+            {recalling ? hammer.left : hammer.reps}
           </b>
-          <span>{hammer.target ? `of ${hammer.target} reps` : hammer.reps === 1 ? 'rep' : 'reps'}</span>
+          <span>{recalling ? (hammer.left === 1 ? 'line left' : 'lines left') : hammer.target ? `of ${hammer.target} reps` : hammer.reps === 1 ? 'rep' : 'reps'}</span>
         </div>
         <div className="combo">
           <b id="combo">{hammer.combo}</b>
@@ -282,9 +347,24 @@ export function Trainer(props: Props) {
         </div>
         <div className="now">
           <Level clean={progress[line.id]?.clean ?? 0} />
-          <p role="status">{message || text}</p>
+          <div className="line">
+            <p role="status" className={why && 'why'}>
+              {peeking !== null ? `Looking back at move ${Math.ceil(peeking / 2)}` : message ? `${message} ${why}` : text}
+            </p>
+            <button id="peek-back" aria-label="Previous move" disabled={!hammer.usersTurn || peeking === 0 || !hammer.ply} onClick={() => game.current?.peek(-1)}>
+              ‹
+            </button>
+            <button id="peek-on" aria-label="Next move" disabled={peeking === null} onClick={() => game.current?.peek(1)}>
+              ›
+            </button>
+          </div>
+          <p className="sr" aria-live="polite">
+            {heard}
+          </p>
         </div>
       </div>
+
+      {settings.typedMoves && <MoveBox fen={hammer.fen} ready={hammer.usersTurn && !panel && peeking === null} play={(from, to) => game.current?.type(from, to)} />}
 
       <nav>
         <button id="exit" onClick={exit}>
@@ -308,20 +388,28 @@ export function Trainer(props: Props) {
               <>
                 <h2 id="panel-title">Options</h2>
                 <Feel settings={settings} change={change} />
+                <p>
+                  <a href={lichessBoard(hammer.fen, hammer.side)} target="_blank" rel="noreferrer">
+                    Open this position on Lichess
+                  </a>
+                </p>
                 <button id="close" className="go" autoFocus onClick={() => setPanel(null)}>
                   Back to it
                 </button>
               </>
             ) : (
               <>
-                <h2 id="panel-title">{hammer.target} reps done</h2>
+                <h2 id="panel-title">{recalling ? title : `${hammer.target} reps done`}</h2>
                 <p>
                   {accuracy}% accurate, {hammer.cleanReps} clean, longest combo {hammer.bestCombo}.
+                  {recalling && ' By the end you had every one without help. Each comes back when it starts to fade.'}
                 </p>
-                <button id="more" className="go" autoFocus onClick={() => game.current?.more()}>
-                  Keep hammering
-                </button>
-                <button id="finish" className="plain" onClick={exit}>
+                {!recalling && (
+                  <button id="more" className="go" autoFocus onClick={() => game.current?.more()}>
+                    Keep hammering
+                  </button>
+                )}
+                <button id="finish" className={recalling ? 'go' : 'plain'} autoFocus={recalling} onClick={exit}>
                   Finish
                 </button>
               </>

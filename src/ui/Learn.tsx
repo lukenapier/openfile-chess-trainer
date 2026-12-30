@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Line, ParsedPgn } from '../core/lines';
 import type { Settings } from '../core/store';
 import { createBoard, moveUci, playArrow, showPosition, studyShapes } from './board';
+import { MoveBox } from './MoveBox';
 import { readingOrder } from './LearnRoom';
 import { buzz, sound } from './sound';
 
@@ -124,6 +125,7 @@ export function Learn(props: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLInputElement) return;
       if (e.key === 'ArrowLeft') move(ply - 1, true);
       else if (e.key === 'ArrowRight') move(ply + 1);
       else if (e.key === 'Escape') exit();
@@ -178,6 +180,8 @@ export function Learn(props: Props) {
           )}
         </div>
       </div>
+
+      {settings.typedMoves && <MoveBox fen={shown?.fen ?? line.startFen} ready={usersTurn} play={(from, to) => live.current.onMove(from, to)} />}
 
       {done ? (
         <nav className="ended">

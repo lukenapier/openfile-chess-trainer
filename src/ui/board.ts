@@ -6,7 +6,9 @@ import { Chess, normalizeMove } from 'chessops/chess';
 import { chessgroundDests } from 'chessops/compat';
 import { parseFen } from 'chessops/fen';
 import type { Color, NormalMove, SquareName } from 'chessops/types';
-import { makeUci, parseSquare } from 'chessops/util';
+import { makeSan, parseSan } from 'chessops/san';
+import { isNormal } from 'chessops/types';
+import { makeSquare, makeUci, parseSquare, parseUci } from 'chessops/util';
 import type { Shape, Step } from '../core/lines';
 
 const brush = (key: string, color: string, lineWidth: number): DrawBrush => ({ key, color, opacity: 1, lineWidth });
@@ -23,6 +25,7 @@ const brushes = {
 export const positionAt = (fen: string) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
 
 export function createBoard(el: HTMLElement, side: Color, onMove: (from: Key, to: Key) => void): Api {
+  el.setAttribute('role', 'img');
   return Chessground(el, {
     orientation: side,
     coordinates: false,
@@ -45,6 +48,7 @@ export function showPosition(
   motion: boolean,
 ): void {
   const pos = positionAt(fen);
+  cg.state.dom.elements.wrap.setAttribute('aria-label', describe(fen));
   cg.set({
     fen,
     turnColor: pos.turn,
@@ -70,3 +74,40 @@ export const playArrow = (step: Step, whole = true): DrawShape =>
 
 export const studyShapes = (shapes: Shape[]): DrawShape[] =>
   shapes.map(s => ({ orig: s.from, dest: s.to === s.from ? undefined : s.to, brush: s.color }));
+
+/** The position in words, for screen readers. */
+function describe(fen: string): string {
+  const { board } = positionAt(fen);
+  const side = (color: Color) =>
+    (['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'] as const)
+      .map(role => {
+        const at = [...board.pieces(color, role)].map(makeSquare);
+        return at.length ? `${role} ${at.join(' ')}` : '';
+      })
+      .filter(Boolean)
+      .join(', ');
+  return `White: ${side('white')}. Black: ${side('black')}.`;
+}
+
+const bare = (san: string) => san.replace(/[+#x=]/g, '').replace(/0/g, 'O').toLowerCase();
+
+/**
+ * Reads a typed move such as "Nf3" or "g1f3". `sure` is false while more typing could still
+ * make it a different legal move.
+ */
+export function typedMove(fen: string, text: string): { from: Key; to: Key; sure: boolean } | undefined {
+  const pos = positionAt(fen);
+  const typed = text.trim();
+  const move = parseSan(pos, typed.replace(/0/g, 'O')) ?? parseUci(typed.toLowerCase());
+  if (!move || !isNormal(move) || !pos.isLegal(normalizeMove(pos, move))) return undefined;
+  let sure = true;
+  for (const [from, dests] of pos.allDests())
+    for (const to of dests) {
+      const san = bare(makeSan(pos, { from, to }));
+      if (san !== bare(typed) && san.startsWith(bare(typed))) sure = false;
+    }
+  return { from: makeSquare(move.from) as Key, to: makeSquare(move.to) as Key, sure };
+}
+
+export const lichessBoard = (fen: string, side: Color): string =>
+  `https://lichess.org/analysis/standard/${fen.replace(/ /g, '_')}?color=${side}`;

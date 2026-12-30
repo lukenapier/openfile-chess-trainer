@@ -1,5 +1,5 @@
 import type { Color } from 'chessops/types';
-import { hash, keepChapters, linesFromPgn, type ParsedPgn } from './lines';
+import { branchPly, hash, keepChapters, linesFromPgn, moveText, type ParsedPgn } from './lines';
 import { studyId } from './notes';
 import { read } from './store';
 
@@ -19,11 +19,36 @@ export interface SavedStudy {
   title: string;
   author: string;
   learnKeys: string[];
-  drillIds: string[];
+  /** Every line that can be drilled, in order. */
+  index: IndexedLine[];
+  /** Keys of lines switched off without deleting them. */
+  off: string[];
+  pinned: string[];
 }
 
-export const parseSaved = (saved: SavedStudy): ParsedPgn =>
-  keepChapters(linesFromPgn(saved.pgn, saved.side), saved.skipped);
+export interface IndexedLine {
+  id: string;
+  key: string;
+  /** Its moves from where it branches off. */
+  text: string;
+  /** From a complete example game rather than theory. */
+  game: boolean;
+}
+
+const parsed = new Map<string, { saved: SavedStudy; study: ParsedPgn }>();
+
+/** Parsing a big study takes a moment, so the result is kept until its contents change. */
+export function parseSaved(saved: SavedStudy): ParsedPgn {
+  const hit = parsed.get(saved.id);
+  if (hit && hit.saved.pgn === saved.pgn && hit.saved.skipped === saved.skipped) return hit.study;
+  const study = keepChapters(linesFromPgn(saved.pgn, saved.side), saved.skipped);
+  parsed.set(saved.id, { saved, study });
+  return study;
+}
+
+/** Fills in anything a study saved by an older version is missing. */
+export const modernise = (saved: SavedStudy): SavedStudy =>
+  saved.index && saved.off && saved.pinned ? saved : makeStudy(saved.pgn, saved.side, saved.skipped, saved);
 
 export function makeStudy(pgn: string, side: Color, skipped: string[], old?: SavedStudy): SavedStudy {
   const whole = linesFromPgn(pgn, side);
@@ -32,6 +57,8 @@ export function makeStudy(pgn: string, side: Color, skipped: string[], old?: Sav
     picked: null,
     room: 'learn',
     lastOpened: Date.now(),
+    off: [],
+    pinned: [],
     ...old,
     id: `${studyId(whole.url) ?? hash(pgn)}-${side}`,
     pgn,
@@ -40,7 +67,9 @@ export function makeStudy(pgn: string, side: Color, skipped: string[], old?: Sav
     title: whole.title,
     author: whole.author,
     learnKeys: study.chapters.flatMap(c => c.learn.map(l => l.key)),
-    drillIds: [...new Set(study.lines.map(l => l.id))],
+    index: study.chapters.flatMap(c =>
+      c.drill.map(l => ({ id: l.id, key: l.key, text: moveText(l, branchPly(l, c.drill)), game: c.game })),
+    ),
   };
 }
 
@@ -118,7 +147,7 @@ async function run<T>(mode: IDBTransactionMode, work: (studies: IDBObjectStore) 
 export const library = {
   all: async (): Promise<SavedStudy[]> => {
     try {
-      return (await run('readonly', s => s.getAll() as IDBRequest<SavedStudy[]>)) ?? [];
+      return ((await run('readonly', s => s.getAll() as IDBRequest<SavedStudy[]>)) ?? []).map(modernise);
     } catch {
       return [];
     }

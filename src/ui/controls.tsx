@@ -30,7 +30,7 @@ export function Choice<T extends string | number>(props: {
   );
 }
 
-function Toggle(props: { id: string; label: string; on: boolean; onChange: (on: boolean) => void }) {
+export function Toggle(props: { id: string; label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className="toggle" htmlFor={props.id}>
       {props.label}

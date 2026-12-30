@@ -34,6 +34,8 @@ export interface Line {
   id: string;
   /** Unique within the study. */
   key: string;
+  /** Who the user plays. */
+  side: Color;
   chapter: string;
   startFen: string;
   /** Ends on the user's last move. */
@@ -169,6 +171,7 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
       found.push({
         id: hash(`${side}|${positionKey(startFen)}|${kept.map(s => s.uci).join(' ')}`),
         key: `${chapterKey}-${hash(steps.map(s => s.uci).join(' '))}`,
+        side,
         chapter,
         startFen,
         steps: kept,

@@ -1,5 +1,6 @@
 import type { Line, ParsedPgn } from '../core/lines';
-import { ChapterList, ChapterRow } from './chapters';
+import { useState } from 'react';
+import { ChapterList, ChapterRow, Search } from './chapters';
 
 /** Lines in reading order: theory, then example games. */
 export const readingOrder = (study: ParsedPgn): Line[] =>
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export function LearnRoom({ study, learned, learn, back }: Props) {
+  const [search, setSearch] = useState('');
   const next = nextToLearn(study, learned);
   const started = study.chapters.some(c => c.learn.some(l => learned.has(l.key)));
   return (
@@ -30,6 +32,7 @@ export function LearnRoom({ study, learned, learn, back }: Props) {
         <h1>Learn</h1>
         <p>Pick a chapter, or tap a line to start there.</p>
       </header>
+      <Search value={search} onChange={setSearch} />
       <ChapterList
         study={study}
         row={(chapter, startOpen) => (
@@ -38,6 +41,7 @@ export function LearnRoom({ study, learned, learn, back }: Props) {
             chapter={chapter}
             lines={chapter.learn}
             startOpen={startOpen}
+            search={search}
             status={`${chapter.learn.filter(l => learned.has(l.key)).length} of ${chapter.learn.length} read`}
             line={(line, text) => (
               <button className="pick" onClick={() => learn(line)}>
