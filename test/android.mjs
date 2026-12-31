@@ -127,6 +127,12 @@ await step('imports a PGN and trains with touch', async () => {
 });
 await step('back button steps back through the app', async () => {
   for (const wanted of ['#hammer', '#room-learn', '#start-rep']) {
+    // On a slow emulator the keyboard can turn up late, and then the first press only closes it.
+    if (/mInputShown=true/.test(await sh('dumpsys input_method'))) {
+      console.log('     closing the keyboard first');
+      await sh('input keyevent KEYCODE_BACK');
+      await wait(1000);
+    }
     await sh('input keyevent KEYCODE_BACK');
     try {
       await page.waitForSelector(wanted, { timeout: 6000 });
