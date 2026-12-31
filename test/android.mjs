@@ -211,9 +211,16 @@ await step('signs in through the browser and comes back', async () => {
   assert.equal(redirect, `${pkg}://signin`);
   // Lichess sends people back like this when they say no.
   await sh(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${redirect}?error=access_denied&state=${state}'`);
-  await page.waitForSelector('text=You didn’t sign in');
+  // Playwright still waits for the page the browser took over, so look at this one directly.
+  let said = '';
+  for (let tries = 0; tries < 20 && !said.includes('You didn’t sign in'); tries++) {
+    await wait(500);
+    said = await page.evaluate(() => document.body.innerText);
+  }
+  assert.match(said, /You didn’t sign in/);
+  await shot('back-from-sign-in');
   assert.match(await sh('dumpsys window | grep mCurrentFocus'), new RegExp(pkg));
-  await page.click('#back');
+  await page.evaluate(() => document.querySelector('#back').click());
 });
 await step('keeps everything after a restart, with no connection', async () => {
   await sh('cmd connectivity airplane-mode enable');
