@@ -2,7 +2,7 @@
 
 A free, open source app for building your chess opening repertoire and drilling it until it's automatic.
 
-Take lines from Lichess studies, PGNs or files, or play them in on a board. They become one repertoire for White and one for Black. It runs in the browser and on Android, works offline, and has no accounts, ads or server.
+Take lines from Lichess studies, PGNs or files, or play them in on a board. They become one repertoire for White and one for Black. It runs in the browser and on Android, works offline, and needs no account, and has no ads or server.
 
 ## What it does
 
@@ -13,6 +13,8 @@ Take lines from Lichess studies, PGNs or files, or play them in on a board. They
 - **Hammer** loops the lines you pick, with no limit.
 - **Shuffle** mixes lines from your repertoires and studies.
 - **Trouble spots** drills only the moves you keep missing.
+
+Studies load from a link without signing in. Private ones need an optional Lichess sign-in, which can only read studies and is kept on your device, outside backups.
 
 New users are offered [The Ponziani Guide](https://lichess.org/study/LLGCk9Bp) by fuxia, downloaded from Lichess when opened. Studies and progress stay on your device. Settings can save everything to one file, which is also how you move between the browser and Android.
 

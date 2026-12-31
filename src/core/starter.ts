@@ -1,4 +1,4 @@
-import { fetchStudy } from './notes';
+import { fetchStudy } from './lichess';
 
 declare const __STARTER_PGN__: string;
 

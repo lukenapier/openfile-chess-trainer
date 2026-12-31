@@ -24,6 +24,34 @@ export function onShared(run: (text: string) => void): () => void {
   return () => void listening.then(l => l.remove());
 }
 
+/** Lichess has to send people back here afterwards, which it can't do to an embedded page or a file. */
+export const canSignIn = isApp || (!embedded && location.protocol.startsWith('http'));
+
+/** Where Lichess returns to after a sign-in. The app has an address of its own. */
+export const returnAddress = async (): Promise<string> =>
+  isApp ? `${(await NativeApp.getInfo()).id}://signin` : location.origin + location.pathname;
+
+/** Opens Lichess's sign-in page: the phone's own browser in the app, this tab on the web. */
+export function openSignIn(url: string): void {
+  if (isApp) window.open(url, '_blank');
+  else location.assign(url);
+}
+
+/** Runs when Lichess sends someone back after a sign-in. */
+export function onSignIn(run: (address: string) => void): () => void {
+  if (isApp) {
+    const listening = NativeApp.addListener('appUrlOpen', ({ url }) => run(url));
+    return () => void listening.then(l => l.remove());
+  }
+  const answer = new URLSearchParams(location.search);
+  if (answer.has('state') && (answer.has('code') || answer.has('error'))) {
+    const { href } = location;
+    history.replaceState(null, '', location.pathname);
+    run(href);
+  }
+  return () => {};
+}
+
 /** Embedded pages usually can't download files. */
 export const canSaveFiles = isApp || !embedded;
 

@@ -1,7 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { linesFromPgn } from '../core/lines';
-import { browseLichess, isApp } from './platform';
-import { fetchStudiesBy, fetchStudy, studyId, type StudyListing } from '../core/notes';
+import { account, fetchStudiesBy, fetchStudy, Refused, signOut, startSignIn, type StudyListing } from '../core/lichess';
+import { studyId } from '../core/notes';
+import { browseLichess, canSignIn, isApp, openSignIn, returnAddress } from './platform';
 
 const openings = ['Ponziani', 'Italian Game', 'Ruy Lopez', 'London System', 'Queen’s Gambit', 'Sicilian Defense', 'Caro-Kann', 'French Defense', 'King’s Indian'];
 
@@ -16,24 +17,31 @@ const playable = (pgn: string) =>
   linesFromPgn(pgn, 'white').lines.length > 0 || linesFromPgn(pgn, 'black').lines.length > 0;
 const words = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
+/** Which part of the page an error belongs to. */
+type Place = 'text' | 'name' | 'mine';
+
 interface Props {
   /** A link that arrived from outside the app, such as Android's share menu. */
   shared: string;
+  /** Why the last sign-in didn't work, if it didn't. */
+  problem: string;
   preview: (pgn: string) => void;
   back: () => void;
 }
 
-export function Find({ shared, preview, back }: Props) {
+export function Find({ shared, problem: signInProblem, preview, back }: Props) {
   const [text, setText] = useState(shared);
   const [name, setName] = useState('');
   const [found, setFound] = useState<{ name: string; studies: StudyListing[] } | null>(null);
   const [busy, setBusy] = useState('');
-  const [error, setError] = useState<{ at: 'text' | 'name'; text: string } | null>(null);
+  const [error, setError] = useState<{ at: Place; text: string; signIn?: string } | null>(null);
+  const [me, setMe] = useState(account);
+  const [mine, setMine] = useState<StudyListing[] | null>(null);
   const settled = useDeferredValue(text);
   const link = studyId(settled);
   const usable = useMemo(() => !!settled.trim() && !studyId(settled) && playable(settled), [settled]);
 
-  const load = async (id: string, at: 'text' | 'name') => {
+  const load = async (id: string, at: Place) => {
     setBusy(id);
     setError(null);
     try {
@@ -41,9 +49,25 @@ export function Find({ shared, preview, back }: Props) {
       if (!playable(pgn)) throw new Error('That study has no moves to play.');
       preview(pgn);
     } catch (e) {
-      setError({ at, text: words(e) });
+      setError({ at, text: words(e), signIn: e instanceof Refused && e.signIn && canSignIn ? id : undefined });
       setBusy('');
+      setMe(account());
     }
+  };
+  const signIn = async (id?: string) => {
+    openSignIn(await startSignIn(await returnAddress(), id ? `https://lichess.org/study/${id}` : ''));
+  };
+  const listMine = async () => {
+    if (!me) return;
+    setBusy('mine');
+    setError(null);
+    try {
+      setMine(await fetchStudiesBy(me.username));
+    } catch (e) {
+      setError({ at: 'mine', text: words(e) });
+    }
+    setMe(account());
+    setBusy('');
   };
   useEffect(() => {
     const id = studyId(shared);
@@ -110,10 +134,62 @@ export function Find({ shared, preview, back }: Props) {
         <p className="status" role="status">
           {problem}
         </p>
+        {error?.signIn && (
+          <button id="sign-in-for" className="second" onClick={() => void signIn(error.signIn)}>
+            Sign in with Lichess
+          </button>
+        )}
         <button id="load" className="go" disabled={(!usable && !link) || settled !== text || !!busy} onClick={() => (link ? void load(link, 'text') : preview(text))}>
           {link && busy === link ? 'Loading…' : 'Preview'}
         </button>
       </section>
+
+      {canSignIn && (
+        <section>
+          <h2>Your Lichess studies</h2>
+          {me ? (
+            <>
+              <p>Signed in as {me.username}. Private studies you’re a member of will load too.</p>
+              <div className="row">
+                <button id="my-studies" className="second" disabled={!!busy} onClick={() => void listMine()}>
+                  {busy === 'mine' ? 'Looking…' : 'Show my studies'}
+                </button>
+                <button
+                  id="sign-out"
+                  className="second"
+                  onClick={() => {
+                    signOut();
+                    setMe(null);
+                    setMine(null);
+                  }}
+                >
+                  Sign out
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p>Sign in to load your private studies, and ones shared with you. Openfile can only read studies, and never sees your password.</p>
+              <button id="sign-in" className="second" onClick={() => void signIn()}>
+                Sign in with Lichess
+              </button>
+            </>
+          )}
+          <p className="status" role="status">
+            {error?.at === 'mine' ? error.text : signInProblem}
+            {mine && !mine.length && 'You have no studies on Lichess yet.'}
+          </p>
+          <ul>
+            {mine?.map(s => (
+              <li key={s.id}>
+                <button disabled={!!busy} onClick={() => void load(s.id, 'mine')}>
+                  {busy === s.id ? 'Loading…' : s.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section>
         <h2>Browse Lichess</h2>

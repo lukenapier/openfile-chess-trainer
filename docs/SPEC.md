@@ -48,6 +48,7 @@ Do not scrape Lichess's search pages or keep a copy of its study list.
 ### 3.2 Importing
 
 - Accept a study link, a chapter link, pasted PGN or a `.pgn` file.
+- Private studies load after an optional Lichess sign-in (OAuth with PKCE, `study:read` only). If an owner has turned downloads off, say so and respect it.
 - Preview before saving: choose chapters and which side to play.
 - Turn variations into separate lines and keep the notes, arrows and highlights.
 - Save to the device, with the study's title, author and link shown on the course page.

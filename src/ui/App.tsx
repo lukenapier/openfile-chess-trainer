@@ -14,7 +14,8 @@ import {
 import { cardsOf, linesFromPgn, withoutRepeats, type Line, type ParsedPgn, type Step } from '../core/lines';
 import type { Progress } from '../core/mastery';
 import { fromLines, lineMemory, remember, unscheduled, type Memory, type Outcome } from '../core/memory';
-import { fetchStudy, findStudyId, studyId } from '../core/notes';
+import { fetchStudy, finishSignIn } from '../core/lichess';
+import { findStudyId, studyId } from '../core/notes';
 import { pickedKeys } from '../core/picks';
 import { interleave, joinPlans, planLines, type Plan, type PlannedLine } from '../core/plan';
 import { alternates, asStudy, decisions, emptyRepertoire, indexOf, isEmpty, makeMain, repertoirePgn, type Repertoire } from '../core/repertoire';
@@ -31,7 +32,7 @@ import { LearnRoom, nextToLearn } from './LearnRoom';
 import { LineSheet } from './LineSheet';
 import { Mix } from './Mix';
 import { installPieces } from './pieces';
-import { onShared, saveFile, matchBars } from './platform';
+import { onShared, onSignIn, saveFile, matchBars } from './platform';
 import { Preview } from './Preview';
 import { RepPage, Sources } from './RepPage';
 import { SettingsPage } from './SettingsPage';
@@ -75,6 +76,8 @@ function Main({ startAgain }: { startAgain: () => void }) {
   const [side, setSide] = useState<Color>('white');
   /** The repertoire as it was before the last change. */
   const [before, setBefore] = useState<Repertoire | null>(null);
+  /** How the last Lichess sign-in went. The count makes the page start afresh with it. */
+  const [signIn, setSignIn] = useState({ problem: '', count: 0 });
   const [news, setNews] = useState('');
   /** The moves on the Explore board. */
   const [path, setPath] = useState<Step[]>([]);
@@ -141,6 +144,20 @@ function Main({ startAgain }: { startAgain: () => void }) {
         setPlaying(null);
         setDraft(null);
         setScreen('find');
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      onSignIn(address => {
+        void finishSignIn(address).then(done => {
+          if (!done) return;
+          setShared(done.link);
+          setSignIn(old => ({ problem: done.problem, count: old.count + 1 }));
+          setPlaying(null);
+          setDraft(null);
+          setScreen('find');
+        });
       }),
     [],
   );
@@ -391,11 +408,12 @@ function Main({ startAgain }: { startAgain: () => void }) {
       />
     );
   const home = () => {
+    setSignIn(old => ({ ...old, problem: '' }));
     setFetching(null);
     setShared('');
     setScreen('home');
   };
-  if (screen === 'find') return <Find key={shared} shared={shared} preview={preview} back={() => (fetching ? setScreen('sources') : home())} />;
+  if (screen === 'find') return <Find key={`${shared} ${signIn.count}`} shared={shared} problem={signIn.problem} preview={preview} back={() => (fetching ? setScreen('sources') : home())} />;
   if (screen === 'mix')
     return (
       <Mix places={allPlaces} memory={memory} back={home} start={lines => play({ title: 'Shuffle', order: 'shuffle', ...find(lines) })} />

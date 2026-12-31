@@ -192,6 +192,21 @@ await step('imports from the Lichess page inside the app', async () => {
   await page.click('#back');
   return title;
 });
+await step('signs in through the browser and comes back', async () => {
+  await page.click('#find');
+  await page.click('#sign-in');
+  await wait(5000);
+  const focus = await sh('dumpsys window | grep mCurrentFocus');
+  await shot('sign-in');
+  assert(!focus.includes(pkg), `still in the app: ${focus}`);
+  const { state, redirect } = JSON.parse(await page.evaluate(() => localStorage['openfile:signing-in']));
+  assert.equal(redirect, `${pkg}://signin`);
+  // Lichess sends people back like this when they say no.
+  await sh(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${redirect}?error=access_denied&state=${state}'`);
+  await page.waitForSelector('text=You didn’t sign in');
+  assert.match(await sh('dumpsys window | grep mCurrentFocus'), new RegExp(pkg));
+  await page.click('#back');
+});
 await step('keeps everything after a restart, with no connection', async () => {
   await sh('cmd connectivity airplane-mode enable');
   await sh(`am force-stop ${pkg}`);
