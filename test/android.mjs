@@ -85,6 +85,9 @@ const tapNative = async id => {
 
 // Google's search app starts up after boot and crashes on these images, which slows everything down.
 await sh('pm disable-user --user 0 com.google.android.googlequicksearchbox');
+// The emulator's own apps can stall while it warms up, and the box saying so would cover ours.
+await sh('settings put global hide_error_dialogs 1');
+await sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS');
 await wait(10_000);
 await device.installApk(readFileSync(process.argv[2]));
 
@@ -194,12 +197,17 @@ await step('imports from the Lichess page inside the app', async () => {
 });
 await step('signs in through the browser and comes back', async () => {
   await page.click('#find');
-  await page.click('#sign-in');
+  await page.waitForSelector('#sign-in');
+  // Android pauses the page once the browser is up, so read what's needed as the button is pressed.
+  const { state, redirect } = await page.evaluate(async () => {
+    document.querySelector('#sign-in').click();
+    while (!localStorage['openfile:signing-in']) await new Promise(r => setTimeout(r, 5));
+    return JSON.parse(localStorage['openfile:signing-in']);
+  });
   await wait(5000);
   const focus = await sh('dumpsys window | grep mCurrentFocus');
   await shot('sign-in');
   assert(!focus.includes(pkg), `still in the app: ${focus}`);
-  const { state, redirect } = JSON.parse(await page.evaluate(() => localStorage['openfile:signing-in']));
   assert.equal(redirect, `${pkg}://signin`);
   // Lichess sends people back like this when they say no.
   await sh(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${redirect}?error=access_denied&state=${state}'`);
