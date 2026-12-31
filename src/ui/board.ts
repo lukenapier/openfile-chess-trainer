@@ -60,17 +60,20 @@ export function showPosition(
 }
 
 /** The move a drag or tap stands for, in the form lines are stored in. */
-export function moveUci(fen: string, from: Key, to: Key, expected: Step): string {
+export function moveUci(fen: string, from: Key, to: Key, expected?: Step): string {
   const pos = positionAt(fen);
   const move: NormalMove = { from: parseSquare(from as SquareName), to: parseSquare(to as SquareName) };
   const uci = makeUci(normalizeMove(pos, move));
   if (!pos.board.pawn.has(move.from) || (move.to >= 8 && move.to < 56)) return uci;
   // No promotion dialog: take the study's piece if the pawn move matches, else a queen.
-  return expected.uci.startsWith(uci) ? expected.uci : `${uci}q`;
+  return expected?.uci.startsWith(uci) ? expected.uci : `${uci}q`;
 }
 
 export const playArrow = (step: Step, whole = true): DrawShape =>
   whole ? { orig: step.from, dest: step.to, brush: 'play' } : { orig: step.from, brush: 'play' };
+
+/** One of the moves to pick from here. */
+export const optionArrow = (step: Step, main: boolean): DrawShape => ({ orig: step.from, dest: step.to, brush: main ? 'play' : 'yellow' });
 
 export const studyShapes = (shapes: Shape[]): DrawShape[] =>
   shapes.map(s => ({ orig: s.from, dest: s.to === s.from ? undefined : s.to, brush: s.color }));

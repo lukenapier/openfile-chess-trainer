@@ -1,20 +1,24 @@
 import { useState } from 'react';
+import type { Color } from 'chessops/types';
 import type { SavedStudy } from '../core/library';
 import { linesFromPgn } from '../core/lines';
 import type { Progress } from '../core/mastery';
 import { isDue, whenDue, type Memory } from '../core/memory';
-import { activeLines, type Plan } from '../core/plan';
+import type { Plan } from '../core/plan';
+import { asStudy, below, isEmpty, START, type Repertoire } from '../core/repertoire';
 import { loadStarter, STARTER } from '../core/starter';
 
 const lineup = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
 const lines = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
 
-/** Enough to know which line it is, without giving away what comes next. */
-const opening = (text: string) => `${text.split(' ').slice(0, 4).join(' ')} …`;
-
 interface Props {
   studies: SavedStudy[];
+  /** Today's work on both repertoires. */
   plan: Plan;
+  reps: Record<Color, Repertoire>;
+  openRep: (side: Color) => void;
+  /** Adds the most recent study to a repertoire. */
+  addLatest: () => void;
   spots: number;
   repsToday: number;
   learned: Set<string>;
@@ -37,8 +41,14 @@ export function Home(props: Props) {
   const latest = studies[0] as SavedStudy | undefined;
   const hasStarter = studies.some(s => s.id.startsWith(STARTER.id));
   const { fading, fresh } = plan;
-  const active = activeLines(studies);
-  const nextUp = active.flatMap(l => (memory[l.id] ? [memory[l.id]] : [])).sort((a, b) => a.due - b.due)[0] as Memory | undefined;
+  const drills = (['white', 'black'] as const).map(side => {
+    const { moves, known } = below(props.reps[side], START, c => !!memory[c] && !isDue(memory[c], now));
+    return { side, moves, known, lines: asStudy(props.reps[side]).lines };
+  });
+  const building = isEmpty(props.reps.white) && isEmpty(props.reps.black);
+  const nextUp = drills
+    .flatMap(d => d.lines.flatMap(l => l.steps.flatMap(s => (s.color === d.side ? (memory[s.card] ?? []) : []))))
+    .sort((a, b) => a.due - b.due)[0] as Memory | undefined;
   const pinned = studies.flatMap(s => s.index.filter(l => s.pinned.includes(l.key)).map(l => ({ ...l, study: s })));
 
   const start = async () => {
@@ -67,7 +77,7 @@ export function Home(props: Props) {
       </header>
 
       <section className="again">
-        {latest && (
+        {!building && (
           <div className="today">
             {fading.length + fresh.length > 0 ? (
               <button id="today" className="go" onClick={props.startToday}>
@@ -81,48 +91,79 @@ export function Home(props: Props) {
             ) : (
               <p className="calm" id="caught-up">
                 <b>All caught up</b>
-                {nextUp && !isDue(nextUp, now) ? `Your next lines come back ${whenDue(nextUp, now)}.` : 'Nothing is fading today.'}
+                {nextUp && !isDue(nextUp, now) ? `Your next moves come back ${whenDue(nextUp, now)}.` : 'Nothing is fading today.'}
               </p>
             )}
             {fading.length > 0 && (
               <ul aria-label="Closest to being forgotten">
-                {fading.slice(0, 3).map(l => (
-                  <li key={l.id}>
-                    <span>{opening(l.text)}</span>
-                    <b>{Math.round((l.recall ?? 0) * 100)}%</b>
+                {fading.slice(0, 3).map(t => (
+                  <li key={t.line.key}>
+                    <span>{t.prompt}</span>
+                    <b>{Math.round((t.recall ?? 0) * 100)}%</b>
                     <i>
-                      <i style={{ width: `${(l.recall ?? 0) * 100}%` }} />
+                      <i style={{ width: `${(t.recall ?? 0) * 100}%` }} />
                     </i>
                   </li>
                 ))}
               </ul>
             )}
-            <div className="row">
+          </div>
+        )}
+        {building && latest && (
+          <button id="start-rep" className="go" onClick={props.addLatest}>
+            Build your repertoire
+            <small>Start with lines from {latest.title}</small>
+          </button>
+        )}
+
+        <div className="sides">
+          {drills.map(({ side, moves, known, lines: own }) => (
+            <button key={side} id={`rep-${side}`} className={`side ${side}`} onClick={() => props.openRep(side)}>
+              <i className={`piece king ${side}`} aria-hidden="true" />
+              <b>{side === 'white' ? 'White' : 'Black'}</b>
+              <span>{own.length ? lines(own.length) : 'Nothing yet'}</span>
+              {own.length > 0 && (
+                <>
+                  <i className="meter">
+                    <i style={{ width: `${(100 * known) / moves}%` }} />
+                  </i>
+                  <small>
+                    {known} of {moves} moves known
+                  </small>
+                </>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {(latest || !building) && (
+          <div className="row more">
+            {spots > 0 && (
+              <button id="spots" className="second" onClick={props.startSpots}>
+                Trouble spots
+                <small>
+                  {spots} {spots === 1 ? 'move' : 'moves'} you keep missing
+                </small>
+              </button>
+            )}
+            <button id="mix" className="second" onClick={() => go('mix')}>
+              Shuffle
+              <small>Random lines from anywhere</small>
+            </button>
+            {latest && (
               <button id="keep-going" className="second" onClick={props.keepGoing}>
                 Keep going
                 <small>
                   {latest.room === 'learn' ? 'Learn' : 'Hammer'} · {latest.title}
                 </small>
               </button>
-              {spots > 0 && (
-                <button id="spots" className="second" onClick={props.startSpots}>
-                  Trouble spots
-                  <small>
-                    {spots} {spots === 1 ? 'move' : 'moves'} you keep missing
-                  </small>
-                </button>
-              )}
-              <button id="mix" className="second" onClick={() => go('mix')}>
-                Shuffle
-                <small>Random lines from any study</small>
-              </button>
-            </div>
-            {repsToday > 0 && (
-              <p>
-                {repsToday} {repsToday === 1 ? 'rep' : 'reps'} today
-              </p>
             )}
           </div>
+        )}
+        {repsToday > 0 && (
+          <p className="tally">
+            {repsToday} {repsToday === 1 ? 'rep' : 'reps'} today
+          </p>
         )}
 
         {pinned.length > 0 && (
@@ -147,9 +188,8 @@ export function Home(props: Props) {
             <ul>
               {studies.map(s => {
                 const read = s.learnKeys.filter(k => learned.has(k)).length;
-                const own = activeLines([s]);
                 const reps = [...new Set(s.index.map(l => l.id))].reduce((sum, id) => sum + (progress[id]?.reps ?? 0), 0);
-                const due = own.filter(l => memory[l.id] && isDue(memory[l.id], now)).length;
+                const due = s.index.filter(l => !s.off.includes(l.key) && l.cards.some(c => memory[c] && isDue(memory[c], now))).length;
                 return (
                   <li key={s.id}>
                     <button className="book" onClick={() => props.openStudy(s.id)}>

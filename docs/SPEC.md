@@ -55,9 +55,18 @@ Do not scrape Lichess's search pages or keep a copy of its study list.
 
 **Cases to handle:** several moves for the user's own side, full example games, custom start positions, duplicate lines, chapters with no moves, very large studies, and private or deleted studies.
 
-### 3.3 Making your own
+### 3.3 Repertoires
 
-Build a course on the board, or edit an imported one: add, delete, reorder and branch lines, and write notes. Export any course as PGN.
+The user has one repertoire for White and one for Black. Studies are the library they're built from, and can still be learned and drilled by themselves.
+
+- Add a line, some chapters or a whole study. It merges by position, so transpositions share what follows.
+- One main move for each of the user's positions. Others are alternates: accepted in drills, never asked for.
+- Within one study the first move given is the main one. Against moves already in the repertoire, the user is shown both and chooses. Theirs stays unless they switch.
+- Build on the board: play moves to add them, swap the main move, leave out a reply, remove, write notes, undo.
+- Drill White, Black or both together, from any position, or one study alone.
+- Export as PGN, with alternates as variations.
+
+Next: gaps (common replies with no answer), playing against the repertoire, and checking Lichess games against it.
 
 ## 4. Features
 

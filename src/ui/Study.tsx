@@ -2,6 +2,7 @@ import type { Color } from 'chessops/types';
 import { useState } from 'react';
 import type { ParsedPgn } from '../core/lines';
 import { canSaveFiles } from './platform';
+import type { Plan } from '../core/plan';
 import type { Progress } from '../core/mastery';
 
 interface Props {
@@ -10,6 +11,10 @@ interface Props {
   learned: Set<string>;
   progress: Record<string, Progress>;
   unsaved: boolean;
+  plan: Plan | null;
+  /** Brings back what's fading in this study alone. */
+  review: () => void;
+  addTo: () => void;
   enter: (room: 'learn' | 'hammer') => void;
   /** Resolves to a sentence about what changed. */
   refresh: () => Promise<string>;
@@ -20,7 +25,7 @@ interface Props {
   back: () => void;
 }
 
-export function Study({ study, side, learned, progress, unsaved, enter, refresh, edit, savePgn, reset, remove, back }: Props) {
+export function Study({ study, side, learned, progress, unsaved, plan, review, addTo, enter, refresh, edit, savePgn, reset, remove, back }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [removing, setRemoving] = useState(false);
@@ -72,6 +77,20 @@ export function Study({ study, side, learned, progress, unsaved, enter, refresh,
           </details>
         )}
       </header>
+      <div className="review">
+        <button id="add-to" className="go" onClick={addTo}>
+          Add to repertoire
+          <small>The whole study, or just some chapters</small>
+        </button>
+        {plan && plan.fading.length + plan.fresh.length > 0 && (
+          <button id="review" className="second" onClick={review}>
+            {plan.fading.length ? 'Save what’s fading here' : 'Learn something new here'}
+            <small>
+              {[plan.fading.length && `${plan.fading.length} to recall`, plan.fresh.length && `${plan.fresh.length} to start`].filter(Boolean).join(', ')}
+            </small>
+          </button>
+        )}
+      </div>
       <button id="room-learn" className="door learn" onClick={() => enter('learn')}>
         <i className="piece bishop black" aria-hidden="true" />
         <b>Learn</b>
@@ -125,7 +144,7 @@ export function Study({ study, side, learned, progress, unsaved, enter, refresh,
                 setResetting(!resetting);
               }}
             >
-              {resetting ? 'Tap again to reset all progress here' : 'Reset progress'}
+              {resetting ? 'Tap again to forget every move in this study' : 'Reset progress'}
             </button>
             <button id="remove" className="plain" onClick={() => setRemoving(true)}>
               Remove

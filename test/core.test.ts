@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { Hammer, type HammerOptions } from '../src/core/hammer';
 import { findStudyId, studyId } from '../src/core/notes';
 import { describeUpdate, makeStudy, parseSaved, upgradeKeys } from '../src/core/library';
-import { branchPly, linesFromPgn, moveText } from '../src/core/lines';
-import { isDue, recall, remember, strength, unscheduled } from '../src/core/memory';
-import { interleave, planToday } from '../src/core/plan';
-import { missedSpot, solvedSpot, spotKey, spotLines } from '../src/core/spots';
+import { branchPly, cardsOf, linesFromPgn, moveText, positionKey } from '../src/core/lines';
+import { fromLines, isDue, lineMemory, recall, remember, strength, unscheduled } from '../src/core/memory';
+import { readBackup, writeBackup } from '../src/core/backup';
+import { interleave, joinPlans, planLines } from '../src/core/plan';
+import * as rep from '../src/core/repertoire';
+import { missedSpot, solvedSpot, spotLines, upgradeSpots } from '../src/core/spots';
 import { pickedKeys } from '../src/core/picks';
 import { autoHint, mastery } from '../src/core/mastery';
 
@@ -179,7 +181,8 @@ describe('recall sessions', () => {
     expect(played.some((id, i) => id === played[i - 1])).toBe(false);
   });
   it('trouble spots ask for just the missed move', () => {
-    const key = spotKey(lines[2].id, 6);
+    const key = lines[2].steps[6].card;
+    expect(upgradeSpots({ [`${lines[2].id}:6`]: 2 }, lines.map(l => ({ id: l.id, cards: cardsOf(l) })))).toEqual({ [key]: 2 });
     let spots = missedSpot(missedSpot({}, key), key);
     const [spot] = spotLines(lines, spots);
     expect(spot.steps.map(s => s.san)).toEqual(['d5', 'Qa4']);
@@ -225,14 +228,37 @@ describe('memory', () => {
     expect(strength(m, now + 200 * day)).toBe('Slipping');
     expect(isDue(unscheduled(now), now)).toBe(true);
   });
-  it('plans the weakest lines first, then a few new ones, read lines before unread', () => {
-    const study = makeStudy(PONZIANI + '\n\n1. d4 d5 2. c4 *\n\n1. c4 e5 2. g3 *', 'white', []);
-    const [a, b, c, d] = study.index;
-    const memory = { [a.id]: remember(undefined, 'recalled', now - 5 * day), [b.id]: remember(undefined, 'recalled', now - 40 * day) };
-    const plan = planToday([study], memory, new Set([d.key]), 2, now);
-    expect(plan.fading.map(l => l.id)).toEqual([b.id, a.id]);
-    expect(plan.fresh.map(l => l.id)).toEqual([d.id, c.id]);
-    expect(planToday([{ ...study, off: [b.key] }], memory, new Set(), 0, now)).toMatchObject({ fading: [{ id: a.id }], fresh: [] });
+  it('remembers moves, so lines share what they have in common', () => {
+    const [a, b] = linesFromPgn(PONZIANI, 'white').lines;
+    const learned = remember(undefined, 'recalled', now);
+    const memory = fromLines([{ id: a.id, cards: cardsOf(a) }], { [a.id]: learned }, {});
+    expect(lineMemory(cardsOf(a), memory)).toEqual(learned);
+    expect(lineMemory(cardsOf(b), memory)).toBeUndefined();
+    expect(memory[b.steps[0].card]).toEqual(learned);
+  });
+  it('plans only the stretch that is fading, weakest first, and covers shared moves once', () => {
+    const { lines } = linesFromPgn(PONZIANI, 'white');
+    const fresh = remember(undefined, 'recalled', now);
+    const memory = Object.fromEntries(lines.flatMap(cardsOf).map(c => [c, fresh]));
+    const old = (days: number) => remember(undefined, 'recalled', now - days * day);
+    const c3 = lines[0].steps[4].card;
+    const end = lines[1].steps.at(-1)!.card;
+    const plan = planLines(lines, { ...memory, [c3]: old(40), [end]: old(9) }, 3, now);
+    expect(plan.fresh).toEqual([]);
+    expect(plan.fading).toHaveLength(1);
+    expect(plan.fading[0].line.steps.at(-1)!.card).toBe(end);
+    expect(plan.fading[0].line.from).toBe(0);
+    const only = planLines(lines, { ...memory, [end]: old(9) }, 3, now).fading[0];
+    expect(only.line.from).toBe(lines[1].steps.length - 1 - 4);
+    expect(only.prompt).not.toContain(lines[1].steps.at(-1)!.san);
+  });
+  it('starts a few new lines, a stretch at a time', () => {
+    const { lines } = linesFromPgn(PONZIANI, 'white');
+    const plan = planLines(lines, {}, 2, now);
+    expect(plan.fresh).toHaveLength(2);
+    expect(plan.fresh.every(t => cardsOf(t.line).length <= 6)).toBe(true);
+    expect(joinPlans([plan, plan], 3).fresh).toHaveLength(3);
+    expect(planLines(lines, {}, 0, now)).toEqual({ fading: [], fresh: [] });
   });
   it('interleaves new lines among known ones', () => {
     expect(interleave([1, 2, 3, 4], [9, 8])).toEqual([1, 2, 9, 3, 8, 4]);
@@ -289,4 +315,83 @@ it('mastery climbs and hints fade', () => {
   expect(mastery(10)).toMatchObject({ name: 'Steady', progress: 0 });
   expect(mastery(500)).toMatchObject({ name: 'Automatic', progress: 1 });
   expect([0, 1, 3].map(autoHint)).toEqual(['move', 'piece', 'none']);
+});
+
+describe('repertoire', () => {
+  const white = (pgn: string) => linesFromPgn(pgn, 'white').lines;
+  const build = (...pgns: string[]) => pgns.reduce((r, p) => rep.addLines(r, white(p), 'S').rep, rep.emptyRepertoire('white'));
+  const text = (r: rep.Repertoire) => rep.asStudy(r).lines.map(l => l.steps.map(s => s.san).join(' '));
+  const keyAfter = (pgn: string) => positionKey(white(pgn)[0].steps.at(-1)!.fen);
+
+  it('gives lines the same id as in a study, so progress is shared', () => {
+    const [line] = white('1. e4 e5 2. Nf3 *');
+    expect(rep.asStudy(build('1. e4 e5 2. Nf3 *')).lines[0].id).toBe(line.id);
+  });
+  it('merges transpositions without doubling what follows', () => {
+    const r = build('1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 *', '1. d4 Nf6 2. c4 e6 3. Nc3 d5 4. Bg5 *');
+    expect(text(r)).toEqual(['d4 d5 c4 e6 Nc3 Nf6 Bg5', 'd4 Nf6 c4 e6 Nc3 d5 Bg5']);
+  });
+  it('survives moves that lead back to where they started', () => {
+    expect(text(build('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 *'))).toEqual(['Nf3 Nf6 Ng1 Ng8 Nf3']);
+  });
+  it('counts what is new, and keeps my move in a clash unless told otherwise', () => {
+    const mine = build('1. e4 e5 2. Nf3 Nc6 3. c3 *');
+    const theirs = white('1. e4 e5 2. Nf3 (2. Nc3 Nf6 3. f4) 2... Nc6 3. c3 *\n\n1. e4 c5 2. Nf3 *');
+    const merge = rep.addLines(mine, theirs, 'T');
+    expect(merge).toMatchObject({ added: 1, already: 1, loose: 0 });
+    expect(merge.clashes.map(c => c.options.map(o => o.san))).toEqual([['Nf3', 'Nc3']]);
+    expect(text(merge.rep)).toEqual(['e4 e5 Nf3 Nc6 c3', 'e4 c5 Nf3']);
+    expect(rep.alternates(merge.rep).map(l => l.steps[0].san)).toEqual(['Nc3']);
+    const taken = rep.addLines(mine, theirs, 'T', new Set([merge.clashes[0].key]));
+    expect(text(taken.rep)).toEqual(['e4 e5 Nc3 Nf6 f4', 'e4 c5 Nf3']);
+    expect(rep.addLines(merge.rep, theirs, 'T')).toMatchObject({ added: 0, clashes: [] });
+    expect(text(mine)).toEqual(['e4 e5 Nf3 Nc6 c3']);
+  });
+  it('uses the first move when one study gives several', () => {
+    const merge = rep.addLines(rep.emptyRepertoire('white'), white('1. e4 e5 2. Nf3 (2. Bc4) (2. f4) *'), 'S');
+    expect(merge).toMatchObject({ choices: 1, clashes: [] });
+    expect(text(merge.rep)).toEqual(['e4 e5 Nf3']);
+    expect(rep.decisions(merge.rep)[0].options.map(o => o.san)).toEqual(['Nf3', 'Bc4', 'f4']);
+  });
+  it('refuses lines it cannot reach', () => {
+    const odd = white('[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]\n\n1. e4 *');
+    expect(rep.addLines(build('1. e4 *'), odd, 'S')).toMatchObject({ loose: 1, added: 0 });
+  });
+  it('can be edited by hand', () => {
+    const line = white('1. e4 e5 2. f4 *')[0];
+    const r = build('1. e4 e5 2. Nf3 Nc6 3. c3 *');
+    const kept = rep.addPath(r, line.steps, false);
+    expect(text(kept)).toEqual(['e4 e5 Nf3 Nc6 c3']);
+    const switched = rep.addPath(r, line.steps, true);
+    expect(text(switched)).toEqual(['e4 e5 f4']);
+    const key = rep.decisions(switched)[0].key;
+    expect(text(rep.makeMain(switched, key, 'g1f3'))).toEqual(['e4 e5 Nf3 Nc6 c3']);
+    const removed = rep.removeMove(switched, key, 'f2f4');
+    expect(text(removed)).toEqual(['e4 e5 Nf3 Nc6 c3']);
+    const after = keyAfter('1. e4 *');
+    expect(text(rep.leaveOut(r, after, 'e7e5', true))).toEqual(['e4']);
+    const gone = rep.removeMove(r, after, 'e7e5');
+    expect(text(gone)).toEqual(['e4']);
+    expect(Object.keys(gone.nodes)).toHaveLength(1);
+    expect(rep.isEmpty(rep.removeMove(gone, rep.START, 'e2e4'))).toBe(true);
+    expect(rep.asStudy(rep.writeNote(r, after, 'e7e5', 'Solid.')).lines[0].steps[1].note).toBe('Solid.');
+  });
+  it('saves as a PGN that reads back the same', () => {
+    const r = build('1. e4 { Best. [%csl Ge4] } e5 2. Nf3 (2. Bc4) Nc6 3. c3 *', '1. e4 c5 2. Nf3 *');
+    const back = rep.addLines(rep.emptyRepertoire('white'), white(rep.repertoirePgn(r)), 'x').rep;
+    expect(text(back)).toEqual(text(r));
+    expect(back.nodes[rep.START][0]).toMatchObject({ note: 'Best.', shapes: [{ color: 'green', from: 'e4', to: 'e4' }] });
+    expect(rep.alternates(back)).toHaveLength(1);
+  });
+  it('goes into backups, and damage there is cleaned up', () => {
+    const r = build('1. e4 e5 2. Nf3 (2. Bc4) *');
+    const file = JSON.parse(writeBackup([], [r]));
+    expect(readBackup(JSON.stringify(file)).repertoires[0].nodes).toEqual(r.nodes);
+    file.repertoires[0].nodes[rep.START].push({ uci: 'e2e5' }, { uci: 'd2d4' }, 7);
+    const fixed = readBackup(JSON.stringify(file)).repertoires[0];
+    expect(fixed.nodes[rep.START].map(m => [m.uci, !!m.off])).toEqual([['e2e4', false], ['d2d4', true]]);
+    const old = readBackup(JSON.stringify({ ...file, version: 1, cards: undefined, repertoires: undefined }));
+    expect(old.memory).toBeNull();
+    expect(old.repertoires.every(rep.isEmpty)).toBe(true);
+  });
 });

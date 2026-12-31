@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type { Chapter, Line, ParsedPgn } from '../core/lines';
+import { cardsOf, type Chapter, type Line, type ParsedPgn } from '../core/lines';
 import type { Progress } from '../core/mastery';
-import { strength, whenDue, type Memory } from '../core/memory';
+import { lineMemory, strength, whenDue, type Memory } from '../core/memory';
 import { pickedKeys } from '../core/picks';
 import type { Settings } from '../core/store';
 import type { ChangeSettings } from './App';
@@ -60,7 +60,9 @@ export function HammerRoom({ study, saved, pick, off, memory, show, settings, ch
           />
         }
         status={`${on} of ${keys.length} picked`}
-        line={(line, text) => (
+        line={(line, text) => {
+          const known = lineMemory(cardsOf(line), memory);
+          return (
           <div className="pair">
           <label className={gone.has(line.key) ? 'off' : undefined}>
             <input
@@ -72,9 +74,9 @@ export function HammerRoom({ study, saved, pick, off, memory, show, settings, ch
             />
             <span className="moves">
               {text}
-              {memory[line.id] && !gone.has(line.key) && (
+              {known && !gone.has(line.key) && (
                 <small>
-                  {strength(memory[line.id], now)}, back {whenDue(memory[line.id], now)}
+                  {strength(known, now)}, back {whenDue(known, now)}
                 </small>
               )}
             </span>
@@ -84,7 +86,8 @@ export function HammerRoom({ study, saved, pick, off, memory, show, settings, ch
             ⋯
           </button>
           </div>
-        )}
+          );
+        }}
       />
     );
   };
@@ -93,7 +96,7 @@ export function HammerRoom({ study, saved, pick, off, memory, show, settings, ch
     <main className="room hammer-room">
       <header>
         <button id="back" className="plain" onClick={back}>
-          Back to study
+          Back
         </button>
         <h1>Hammer</h1>
         <div className="picks">

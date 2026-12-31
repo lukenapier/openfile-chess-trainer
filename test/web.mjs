@@ -58,6 +58,27 @@ await page.click('#start-learn');
 await page.waitForSelector('#step-next');
 console.log(engine, 'back button and Learn');
 
+await page.goto(url);
+await page.click('.book');
+await page.click('#add-to');
+await page.click('#add-rep');
+await page.waitForSelector('#undo');
+// Play a move of your own in, against what the study gave.
+await page.click('#explore');
+for (const square of ['e2', 'e4', 'e7', 'e5', 'f1', 'c4']) {
+  await click(square);
+  await page.waitForTimeout(150);
+}
+await page.click('#add-moves');
+await page.waitForSelector('#remove-move');
+await page.click('#back');
+await page.click('#back');
+await page.click('#today');
+await page.waitForSelector('#restart');
+await page.click('#exit');
+await page.waitForSelector('#rep-white .meter');
+console.log(engine, 'builds and drills a repertoire');
+
 // Playwright can only see service workers properly in Chromium.
 if (engine === 'chromium') {
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -66,6 +87,7 @@ if (engine === 'chromium') {
 }
 await page.reload();
 await page.waitForSelector('.book');
+await page.waitForSelector('#rep-white .meter');
 console.log(engine, engine === 'chromium' ? 'reloads with the server gone' : 'keeps studies after a reload');
 
 assert.deepEqual(errors, []);

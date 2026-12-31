@@ -9,19 +9,24 @@ interface Props {
   line: Line;
   progress?: Progress;
   memory?: Memory;
-  pinned: boolean;
-  off: boolean;
+  /** Left out for lines that belong to a repertoire, which are managed on its board. */
+  study?: {
+    pinned: boolean;
+    off: boolean;
+    pin: (on: boolean) => void;
+    turnOff: (off: boolean) => void;
+    addTo: () => void;
+  };
+  explore?: () => void;
   hammer: () => void;
   learn: () => void;
-  pin: (on: boolean) => void;
-  turnOff: (off: boolean) => void;
   reset: () => void;
   close: () => void;
 }
 
 /** Everything about one line, and everything that can be done with it. */
 export function LineSheet(props: Props) {
-  const { line, progress, memory, pinned, off, close } = props;
+  const { line, progress, memory, study, explore, close } = props;
   const [resetting, setResetting] = useState(false);
   const now = Date.now();
   return (
@@ -40,7 +45,7 @@ export function LineSheet(props: Props) {
           {memory && (
             <>
               <dt>Comes back</dt>
-              <dd>{off ? 'Never, while turned off' : whenDue(memory, now)}</dd>
+              <dd>{study?.off ? 'Never, while turned off' : whenDue(memory, now)}</dd>
             </>
           )}
         </dl>
@@ -51,12 +56,24 @@ export function LineSheet(props: Props) {
           <button id="sheet-learn" className="second" onClick={props.learn}>
             Learn it
           </button>
-          <button id="sheet-pin" className="second" onClick={() => props.pin(!pinned)}>
-            {pinned ? 'Unpin' : 'Pin to home'}
-          </button>
-          <button id="sheet-off" className="second" onClick={() => props.turnOff(!off)}>
-            {off ? 'Turn on' : 'Turn off'}
-          </button>
+          {study && (
+            <>
+              <button id="sheet-add" className="second" onClick={study.addTo}>
+                Add to repertoire
+              </button>
+              <button id="sheet-pin" className="second" onClick={() => study.pin(!study.pinned)}>
+                {study.pinned ? 'Unpin' : 'Pin to home'}
+              </button>
+              <button id="sheet-off" className="second" onClick={() => study.turnOff(!study.off)}>
+                {study.off ? 'Turn on' : 'Turn off'}
+              </button>
+            </>
+          )}
+          {explore && (
+            <button id="sheet-explore" className="second" onClick={explore}>
+              Open on the board
+            </button>
+          )}
           <button id="sheet-reset" className="second" disabled={!progress && !memory} onClick={() => (resetting ? props.reset() : setResetting(true))}>
             {resetting ? 'Tap again to reset' : 'Reset progress'}
           </button>

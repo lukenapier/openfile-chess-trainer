@@ -308,3 +308,60 @@ cg-board square.check { background: radial-gradient(#ff3d1f 25%, #ff3d1f00 72%);
 .panel > div { width: min(100%, 480px); display: grid; gap: 18px; max-height: 100dvh; overflow-y: auto; padding: 26px 20px calc(28px + var(--bottom)); background: var(--felt); border-radius: 26px 26px 0 0; }
 @media (min-width: 640px) { .panel { place-items: center; } .panel > div { border-radius: 26px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Repertoires */
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 22px; }
+.side { position: relative; overflow: hidden; display: grid; gap: 2px; align-content: end; text-align: left; min-height: 172px; padding: 16px; border-radius: 22px; line-height: 1.3; transition: transform .08s; }
+.side:active { transform: scale(.98); }
+.side.white { background: #fff0d2; color: #12332a; --rope: #dcc592; --bar: #1f7a55; }
+.side.black { background: #04160f; color: #fff0d2; --rope: #24503f; --bar: #7fc7a0; }
+.side b { font: 400 1.875rem/1.1 var(--display); }
+.side span, .side small { font-size: 0.875rem; font-weight: 700; }
+.side > .piece { position: absolute; right: -6px; top: -6px; width: 92px; aspect-ratio: 1; background-size: contain; }
+.side.black > .piece { filter: brightness(2.1); }
+.meter { display: block; height: 8px; margin: 6px 0 2px; border-radius: 4px; background: var(--rope); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 4px; background: var(--bar, #7fc7a0); }
+.today + .sides, #start-rep + .sides { margin-top: 26px; }
+.home .more { margin-top: 12px; }
+.tally { margin-top: 14px; }
+.sides ~ #starter { margin-top: 22px; }
+.review { grid-column: 1 / -1; display: grid; gap: 14px; }
+.repertoire .door { min-height: 132px; }
+.repertoire .door b { font-size: 2.125rem; }
+.repertoire .door i { width: 160px; bottom: -22px; }
+.door.board-door { background: var(--sq-dark); color: #0a1f18; }
+.door.add-door { background: var(--lift); color: var(--cream); }
+.wide { grid-column: 1 / -1; }
+.repertoire .done { color: var(--cream); font-weight: 750; }
+.sum { display: grid; gap: 8px; }
+.sum ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.sum li { color: var(--soft); }
+.sum li b { color: var(--cream); font: 400 1.25rem/1 var(--display); }
+.moves.whole { display: block; font-size: 1.125rem; }
+
+.train.explore { --size: min(100vw - 12px, 100dvh - 350px - var(--top) - var(--bottom), 760px); }
+.explore .frame::before { display: none; }
+.explore .note h2 { font-size: 1.125rem; margin: 14px 0 6px; }
+.explore .lesson { grid-template-rows: auto 1fr; }
+.explore .note { display: grid; grid-auto-rows: max-content; align-content: start; gap: 4px; padding: 0 2px 12px; }
+.explore .note h1 { margin: 0; }
+.explore .trail { font-size: 0.9375rem; }
+.explore .clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.explore #read-on { justify-self: start; }
+.branches { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.branches button { width: 100%; display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; align-items: center; min-height: 50px; padding: 8px 14px; border-radius: 14px; background: var(--lift); text-align: left; line-height: 1.3; }
+.branches button.main { background: var(--coral); color: var(--ink); --rope: #b83c20; --bar: var(--ink); }
+.branches button.off { background: none; box-shadow: inset 0 0 0 2px var(--lift); }
+.branches b { font: 400 1.25rem/1.2 var(--display); }
+.branches em { font-style: normal; font-weight: 650; font-size: 0.9375rem; text-align: right; }
+.branches small { grid-column: 1 / -1; font-size: 0.875rem; font-weight: 550; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.branches button > i { grid-column: 1 / -1; display: block; height: 6px; border-radius: 3px; background: var(--rope); overflow: hidden; }
+.branches button > i > i { display: block; height: 100%; background: var(--bar, #7fc7a0); }
+.explore .fresh, .writing { display: grid; gap: 12px; margin-top: 8px; }
+.explore .edit { display: flex; flex-wrap: wrap; gap: 0 22px; margin-top: 4px; }
+.explore #drill-here { margin-top: 10px; }
+.train nav.two { grid-template-columns: 1fr 1.6fr; }
+.explore nav .main { background: var(--coral); color: var(--ink); box-shadow: 0 4px 0 #b83c20; }
+@media (min-aspect-ratio: 1/1) and (min-width: 640px) {
+  .train.explore { --size: min(100dvh - 40px, 100vw - 380px); grid-template-columns: auto minmax(300px, 460px); }
+}

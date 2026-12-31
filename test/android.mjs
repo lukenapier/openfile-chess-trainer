@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { _android as android } from 'playwright-core';
 
-const pkg = 'io.github.lukenapier.openfile';
+const code = 'io.github.lukenapier.openfile';
+const pkg = `${code}.test`;
+const main = `${pkg}/${code}.MainActivity`;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 mkdirSync('android-shots', { recursive: true });
 
@@ -14,7 +16,7 @@ let shots = 0;
 const shot = name => device.screenshot({ path: `android-shots/${++shots}-${name}.png` });
 const sh = async command => (await device.shell(command)).toString();
 const open = async () => {
-  await sh(`am start -W -n ${pkg}/.MainActivity`);
+  await sh(`am start -W -n ${main}`);
   // The WebView's first page can be replaced while the app starts, which drops the connection.
   for (let tries = 1; ; tries++) {
     try {
@@ -27,7 +29,7 @@ const open = async () => {
       const pid = (await sh(`pidof ${pkg}`)).trim();
       console.log(`     attempt ${tries}: ${e.message.split('\n')[0]} (app ${pid ? 'running' : 'NOT running'})`);
       if (tries === 4) throw e;
-      if (!pid) await sh(`am start -W -n ${pkg}/.MainActivity`);
+      if (!pid) await sh(`am start -W -n ${main}`);
     }
   }
 };
@@ -71,7 +73,7 @@ const tapSquare = async (page, square) => {
 const tapNative = async id => {
   for (let tries = 0; tries < 10; tries++) {
     await sh('uiautomator dump /sdcard/ui.xml');
-    const node = (await sh('cat /sdcard/ui.xml')).match(new RegExp(`${pkg}:id/${id}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`));
+    const node = (await sh('cat /sdcard/ui.xml')).match(new RegExp(`[\\w.]+:id/${id}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`));
     if (node) {
       const [left, top, right, bottom] = node.slice(1).map(Number);
       return sh(`input tap ${(left + right) / 2} ${(top + bottom) / 2}`);
@@ -121,7 +123,7 @@ await step('imports a PGN and trains with touch', async () => {
   assert.equal((await page.textContent('#reps')).trim(), '3');
 });
 await step('back button steps back through the app', async () => {
-  for (const wanted of ['#hammer', '#room-learn', '#today, #caught-up']) {
+  for (const wanted of ['#hammer', '#room-learn', '#start-rep']) {
     await sh('input keyevent KEYCODE_BACK');
     try {
       await page.waitForSelector(wanted, { timeout: 6000 });
@@ -133,8 +135,31 @@ await step('back button steps back through the app', async () => {
     }
   }
 });
+await step('builds a repertoire on the board', async () => {
+  await page.click('#start-rep');
+  await page.click('#add-rep');
+  await page.click('#explore');
+  await wait(1000);
+  await findWebTop();
+  for (const square of ['e2', 'e4', 'c7', 'c5', 'g1', 'f3']) {
+    await tapSquare(page, square);
+    await wait(400);
+  }
+  await page.click('#add-moves');
+  await page.waitForSelector('#remove-move');
+  await shot('explore');
+  await sh('input keyevent KEYCODE_BACK');
+  await page.waitForSelector('#choices, #room-hammer');
+  await wait(500);
+  await shot('repertoire');
+  await page.click('#back');
+  await page.waitForSelector('#rep-white .meter');
+  const text = await page.textContent('#rep-white');
+  assert.match(text, /2 lines/);
+  return text;
+});
 await step('opens a study shared from another app', async () => {
-  await sh(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://lichess.org/study/LLGCk9Bp/p4clScVW' -n ${pkg}/.MainActivity`);
+  await sh(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://lichess.org/study/LLGCk9Bp/p4clScVW' -n ${main}`);
   await page.waitForSelector('#add', { timeout: 40_000 });
   await shot('shared');
   const title = await page.textContent('h1');
@@ -173,6 +198,7 @@ await step('keeps everything after a restart, with no connection', async () => {
   await wait(1000);
   page = await open();
   await page.waitForSelector('.book');
+  await page.waitForSelector('#rep-white .meter');
   assert.equal(await page.locator('.book').count(), 2);
   assert.equal(await page.evaluate(() => fetch('https://lichess.org').then(() => 'online', () => 'offline')), 'offline');
   await shot('offline');
@@ -201,6 +227,7 @@ await step('saves a backup and restores it on a clean install', async () => {
   await page.setInputFiles('#restore-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
   await page.click('#restore-yes');
   await page.waitForSelector('.book');
+  await page.waitForSelector('#rep-white .meter');
   assert.equal(await page.locator('.book').count(), 2);
   await shot('restored');
   return `${Math.round(backup.length / 1024)} KB`;

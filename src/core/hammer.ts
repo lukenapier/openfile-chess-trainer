@@ -177,6 +177,7 @@ export class Hammer {
 
   /** Never starts so late that there is no move left to play. */
   private startPly(line: Line): number {
+    if (line.from !== undefined) return line.from;
     return this.options.fromBranch ? Math.min(branchPly(line, this.course), line.steps.length - 1) : 0;
   }
 

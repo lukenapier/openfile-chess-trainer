@@ -92,8 +92,15 @@ function write(key: string, value: unknown): boolean {
 export const store = {
   settings: () => cleanSettings(read('settings', {})),
   saveSettings: (settings: Settings) => write('settings', settings),
-  memory: () => read<Record<string, Memory>>('memory', {}),
-  saveMemory: (memory: Record<string, Memory>) => write('memory', memory),
+  /** Memory for each move, by card. Null until it has been carried over from whole lines. */
+  memory: () => read<Record<string, Memory> | null>('cards', null),
+  saveMemory: (memory: Record<string, Memory> | null) => write('cards', memory),
+  /** Memory for whole lines, from before moves had their own. Only read when a study is added again. */
+  lineMemory: () => read<Record<string, Memory>>('memory', {}),
+  saveLineMemory: (memory: Record<string, Memory>) => write('memory', memory),
+  /** New lines begun on a day. */
+  started: () => read<{ day: string; lines: number }>('started', { day: '', lines: 0 }),
+  saveStarted: (started: { day: string; lines: number }) => write('started', started),
   spots: () => read<Spots>('spots', {}),
   saveSpots: (spots: Spots) => write('spots', spots),
   /** Reps per local day, e.g. { "2026-12-30": 40 }. */

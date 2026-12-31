@@ -29,4 +29,4 @@ Android only accepts an update signed with the same key as the installed app. If
 
 The Android workflow builds, tries out and signs the app, then attaches the APK to a GitHub release.
 
-A signed release can't be installed over a test build. Save a backup in Settings, uninstall the test build, install the release, then restore.
+Test builds install next to a release as Openfile Test, with their own data. To move over, save a backup in one and restore it in the other. They're signed with `android/app/test.keystore`, which is public on purpose and must never sign a release.

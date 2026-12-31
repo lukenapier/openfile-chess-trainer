@@ -4,7 +4,7 @@ import { Hammer, type HammerOptions } from '../core/hammer';
 import { moveText, type Line, type Step } from '../core/lines';
 import { autoHint, mastery, type Progress } from '../core/mastery';
 import type { Memory, Outcome } from '../core/memory';
-import { spotKey } from '../core/spots';
+import { isSpotLine } from '../core/spots';
 import type { ReplySpeed, Settings } from '../core/store';
 import type { ChangeSettings } from './App';
 import { createBoard, lichessBoard, moveUci, playArrow, showPosition } from './board';
@@ -28,9 +28,8 @@ interface Props {
   change: ChangeSettings;
   progress: Record<string, Progress>;
   memory: Record<string, Memory>;
-  record: (line: Line, outcome: Outcome) => void;
-  /** A wrong move, keyed by line and ply. */
-  onMiss: (spot: string) => void;
+  /** After each rep, or on leaving part way: how every move played went. `outcome` is missing if it wasn't finished. */
+  record: (line: Line, moves: [card: string, outcome: Outcome][], outcome?: Outcome) => void;
   exit: () => void;
 }
 
@@ -69,9 +68,13 @@ export function Trainer(props: Props) {
     let hinted = 0;
     let repMissed = false;
     let peek: number | null = null;
-    // Judged once per rep start: a new line shows its moves the first time through only.
-    let introduce = false;
-    const met = new Set<string>();
+    // What the user knew coming in. Moves that are new to them are shown at first, whatever line they're in.
+    const before = live.current.memory;
+    const met = new Map<string, number>();
+    /** The current rep's moves so far. */
+    let moves: [string, Outcome][] = [];
+    /** The app has shown some of the move being asked for. */
+    let shown = false;
     const later = (ms: number, run: () => void) => {
       clearTimeout(timer);
       if (ms) timer = window.setTimeout(run, ms);
@@ -82,14 +85,20 @@ export function Trainer(props: Props) {
     function showShapes() {
       const step = hammer.usersTurn ? hammer.next : undefined;
       if (!step) return cg.setAutoShapes([]);
-      const auto = recalling
-        ? introduce
-          ? 'move'
-          : 'none'
-        : live.current.settings.fadingHints
-          ? autoHint(cleanReps())
-          : 'none';
-      if (auto !== 'none') hammer.aided = true;
+      // In recall, a new move is shown once and then asked for. Hammering eases off more slowly.
+      const times = met.get(step.card) ?? 0;
+      const auto =
+        before[step.card] || isSpotLine(hammer.line) || !(recalling || live.current.settings.fadingHints)
+          ? 'none'
+          : recalling
+            ? times
+              ? 'none'
+              : 'move'
+            : autoHint(times);
+      if (auto !== 'none') {
+        hammer.aided = true;
+        shown = true;
+      }
       if (missed || hinted > 1 || auto === 'move') cg.setAutoShapes([playArrow(step)]);
       else if (hinted || auto === 'piece') cg.setAutoShapes([playArrow(step, false)]);
       else cg.setAutoShapes([]);
@@ -108,12 +117,19 @@ export function Trainer(props: Props) {
       showShapes();
     }
 
+    /** Notes how a move went, once it's been played. */
+    function played(step: Step) {
+      moves.push([step.card, missed ? 'missed' : shown || hinted ? 'helped' : 'recalled']);
+      met.set(step.card, (met.get(step.card) ?? 0) + 1);
+      shown = false;
+    }
+
     function begin() {
       missed = false;
       hinted = 0;
       repMissed = false;
-      introduce = !live.current.memory[hammer.line.id] && !met.has(hammer.line.id) && !hammer.line.id.includes(':');
-      met.add(hammer.line.id);
+      moves = [];
+      shown = false;
       stopPeeking();
       if (cg.state.orientation !== hammer.side) cg.set({ orientation: hammer.side });
       cg.cancelMove();
@@ -138,6 +154,7 @@ export function Trainer(props: Props) {
       if (!expected || !hammer.usersTurn) return sync();
       const result = hammer.play(moveUci(hammer.fen, from, to, expected));
       if (result.kind === 'correct') {
+        played(result.step);
         missed = false;
         hinted = 0;
         setMessage('');
@@ -159,7 +176,6 @@ export function Trainer(props: Props) {
       const rule = live.current.settings.onMistake;
       missed = true;
       repMissed = true;
-      live.current.onMiss(hammer.line.id.includes(':') ? hammer.line.id : spotKey(hammer.line.id, hammer.ply));
       sound.miss();
       buzz(live.current.settings.vibration, [12, 40, 12]);
       setMessage(`The move is ${expected.san}.`);
@@ -175,10 +191,13 @@ export function Trainer(props: Props) {
       cg.set({ movable: { color: undefined } });
       later(650, () => {
         if (rule === 'restart') {
+          played(expected);
+          live.current.record(hammer.line, moves);
           hammer.restart();
           begin();
           return;
         }
+        played(expected);
         missed = false;
         const step = hammer.skip();
         sound.reply(step.capture);
@@ -191,8 +210,8 @@ export function Trainer(props: Props) {
 
     function finish(step: Step) {
       const before = mastery(cleanReps()).level;
-      const levelled = !hammer.line.id.includes(':') && hammer.clean && mastery(cleanReps() + 1).level > before;
-      live.current.record(hammer.line, repMissed ? 'missed' : hammer.aided ? 'helped' : 'recalled');
+      const levelled = !isSpotLine(hammer.line) && hammer.clean && mastery(cleanReps() + 1).level > before;
+      live.current.record(hammer.line, moves, repMissed ? 'missed' : hammer.aided ? 'helped' : 'recalled');
       sound.finish(hammer.cleanReps, hammer.clean);
       if (levelled) sound.levelUp();
       buzz(live.current.settings.vibration, levelled ? [20, 40, 20, 40, 30] : [14, 30, 22]);
@@ -204,6 +223,7 @@ export function Trainer(props: Props) {
           easing: 'cubic-bezier(.2,1.6,.4,1)',
         });
       }
+      moves = [];
       setMessage(levelled ? `Level up: ${mastery(cleanReps() + 1).name}` : '');
       later(NEXT_REP_MS, () => {
         if (hammer.targetHit) {
@@ -269,6 +289,7 @@ export function Trainer(props: Props) {
         // While the target panel is up there is no rep to restart.
         if (hammer.targetHit && hammer.finished) return;
         clearTimeout(timer);
+        if (moves.length) live.current.record(hammer.line, moves);
         if (hammer.finished) hammer.nextRep();
         else hammer.restart();
         setMessage('');
@@ -293,6 +314,7 @@ export function Trainer(props: Props) {
     resize.observe(boardEl.current!);
     return () => {
       clearTimeout(timer);
+      if (moves.length) live.current.record(hammer.line, moves);
       resize.disconnect();
       cg.destroy();
       boardEl.current?.replaceChildren();

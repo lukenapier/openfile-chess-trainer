@@ -84,6 +84,31 @@ jobs:
           name: android-screenshots-${{ matrix.api }}
           path: android-shots
 
+  # Keeps one link that always downloads the latest build that passed.
+  test-build:
+    if: github.ref_type == 'branch'
+    needs: try-it
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: openfile-debug-apk
+      - run: |
+          mv app-debug.apk openfile-test.apk
+          notes="Latest test build, from $GITHUB_REF_NAME at ${GITHUB_SHA::7}. Not a release."
+          if gh release view test-build > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/test-build" -f sha="$GITHUB_SHA" -F force=true
+            gh release upload test-build openfile-test.apk --clobber
+            gh release edit test-build --notes "$notes"
+          else
+            gh release create test-build openfile-test.apk --prerelease --target "$GITHUB_SHA" --title "Test build" --notes "$notes"
+          fi
+
   # Tagging a version such as v1.0.0 signs the app and attaches it to a GitHub release.
   release:
     if: startsWith(github.ref, 'refs/tags/v')

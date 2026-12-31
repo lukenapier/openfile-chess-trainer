@@ -11,14 +11,18 @@ import {
   parseSaved,
   type SavedStudy,
 } from '../core/library';
-import { linesFromPgn, withoutRepeats, type Line } from '../core/lines';
+import { cardsOf, linesFromPgn, withoutRepeats, type Line, type ParsedPgn, type Step } from '../core/lines';
 import type { Progress } from '../core/mastery';
-import { remember, unscheduled, type Memory, type Outcome } from '../core/memory';
+import { fromLines, lineMemory, remember, unscheduled, type Memory, type Outcome } from '../core/memory';
 import { fetchStudy, findStudyId, studyId } from '../core/notes';
 import { pickedKeys } from '../core/picks';
-import { activeLines, interleave, planToday, type PlannedLine } from '../core/plan';
-import { missedSpot, solvedSpot, spotLines, type Spots } from '../core/spots';
+import { interleave, joinPlans, planLines, type Plan, type PlannedLine } from '../core/plan';
+import { alternates, asStudy, decisions, emptyRepertoire, indexOf, isEmpty, makeMain, repertoirePgn, type Repertoire } from '../core/repertoire';
+import { isSpotLine, missedSpot, solvedSpot, spotLines, upgradeSpots, type Spots } from '../core/spots';
 import { store, type Settings } from '../core/store';
+import { AddTo } from './AddTo';
+import { Choose } from './Choose';
+import { Explore } from './Explore';
 import { Find } from './Find';
 import { HammerRoom } from './HammerRoom';
 import { Home } from './Home';
@@ -29,15 +33,21 @@ import { Mix } from './Mix';
 import { installPieces } from './pieces';
 import { onShared, saveFile, matchBars } from './platform';
 import { Preview } from './Preview';
+import { RepPage, Sources } from './RepPage';
 import { SettingsPage } from './SettingsPage';
 import { setVolume } from './sound';
 import { Study } from './Study';
 import { Trainer } from './Trainer';
 
 export type ChangeSettings = (change: Partial<Settings>) => void;
-type Screen = 'home' | 'preview' | 'study' | 'learn' | 'hammer' | 'find' | 'mix' | 'settings';
+type Screen =
+  | 'home' | 'preview' | 'study' | 'learn' | 'hammer' | 'find' | 'mix' | 'settings'
+  // One colour's repertoire, and the ways into it.
+  | 'rep' | 'explore' | 'sources' | 'add-to' | 'choices' | 'rep-learn' | 'rep-hammer';
+type Reps = Record<Color, Repertoire>;
+const SIDES: Color[] = ['white', 'black'];
 /** What's on the board, if anything. It covers the screen it was opened from. */
-type Playing = { room: 'learn'; line: Line } | { room: 'hammer'; title: string; lines: Line[]; known: Line[]; order: HammerOptions['order'] };
+type Playing = { room: 'learn'; line: Line; study: ParsedPgn; side: Color } | { room: 'hammer'; title: string; lines: Line[]; known: Line[]; order: HammerOptions['order'] };
 
 const today = (now = new Date()) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -58,12 +68,22 @@ function Main({ startAgain }: { startAgain: () => void }) {
   const [settings, setSettings] = useState<Settings>(store.settings);
   const [progress, setProgress] = useState<Record<string, Progress>>(store.progress);
   const [learned, setLearned] = useState(() => new Set(store.learned()));
-  const [memory, setMemory] = useState<Record<string, Memory>>(() => {
-    const known = store.memory();
-    const now = Date.now();
-    for (const [id, p] of Object.entries(store.progress())) if (p.reps && !known[id]) known[id] = unscheduled(now);
-    return known;
-  });
+  const [memory, setMemory] = useState<Record<string, Memory>>(() => store.memory() ?? {});
+  const [started, setStarted] = useState(store.started);
+  const [reps, setReps] = useState<Reps>({ white: emptyRepertoire('white'), black: emptyRepertoire('black') });
+  /** Which repertoire is open. */
+  const [side, setSide] = useState<Color>('white');
+  /** The repertoire as it was before the last change. */
+  const [before, setBefore] = useState<Repertoire | null>(null);
+  const [news, setNews] = useState('');
+  /** The moves on the Explore board. */
+  const [path, setPath] = useState<Step[]>([]);
+  /** What's being added to a repertoire, and where to go back to. */
+  const [adding, setAdding] = useState<{ study: string; only?: string; side?: Color; from: Screen } | null>(null);
+  /** A new study is being fetched for this repertoire. */
+  const [fetching, setFetching] = useState<Color | null>(null);
+  /** Positions already looked at in the chooser. */
+  const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
   const [spots, setSpots] = useState<Spots>(store.spots);
   const [days, setDays] = useState(store.days);
   /** The line whose details are open. */
@@ -82,6 +102,18 @@ function Main({ startAgain }: { startAgain: () => void }) {
         setLearned(new Set(old.learned));
         // Only let go of the old copy once the new one is safely stored.
         if ((await library.save(old.study)) && store.saveLearned(old.learned)) forgetOldCourse();
+      }
+      const own = await library.repertoires();
+      setReps(old => ({ ...old, ...Object.fromEntries(own.map(r => [r.side, r])) }));
+      if (!store.memory()) {
+        // From before moves had their own memory: hand each line's to its moves.
+        const now = Date.now();
+        const byLine = store.lineMemory();
+        for (const [id, p] of Object.entries(store.progress())) if (p.reps) byLine[id] ??= unscheduled(now);
+        store.saveLineMemory(byLine);
+        const index = saved.flatMap(s => s.index);
+        setMemory(fromLines(index, byLine, {}));
+        setSpots(old => upgradeSpots(old, index));
       }
       setStudies(saved.sort((a, b) => b.lastOpened - a.lastOpened));
     })();
@@ -115,7 +147,11 @@ function Main({ startAgain }: { startAgain: () => void }) {
   useEffect(matchBars, [playing, screen, draft, settings.look]);
   useEffect(() => installPieces(settings.pieces), [settings.pieces]);
   useEffect(() => void store.saveProgress(progress), [progress]);
-  useEffect(() => void store.saveMemory(memory), [memory]);
+  const loaded = !!studies;
+  useEffect(() => {
+    if (loaded) store.saveMemory(memory);
+  }, [memory, loaded]);
+  useEffect(() => void store.saveStarted(started), [started]);
   useEffect(() => void store.saveSpots(spots), [spots]);
   useEffect(() => void store.saveDays(days), [days]);
   useEffect(() => {
@@ -131,6 +167,33 @@ function Main({ startAgain }: { startAgain: () => void }) {
     const stored = await library.save(saved);
     setUnsaved(!stored);
     if (stored && replaces !== saved.id) await library.remove(replaces);
+  };
+  /** Changes a repertoire, keeping the last version so it can be undone. */
+  const saveRep = (next: Repertoire, said = '') => {
+    setBefore(reps[next.side]);
+    setNews(said);
+    setReps(old => ({ ...old, [next.side]: next }));
+    void library.saveRepertoire(next).then(ok => setUnsaved(!ok));
+    void navigator.storage?.persist?.().catch(() => false);
+  };
+  const undo =
+    before?.side === side
+      ? () => {
+          saveRep(before, 'Undone.');
+          setBefore(null);
+        }
+      : undefined;
+  const openRep = (which: Color) => {
+    if (which !== side) setPath([]);
+    setSide(which);
+    setNews('');
+    setBefore(null);
+    setScreen('rep');
+  };
+  const addTo = (study: string, from: Screen, part: { only?: string; side?: Color } = {}) => {
+    setSheet(null);
+    setAdding({ study, from, ...part });
+    setScreen('add-to');
   };
   const update = (part: Partial<SavedStudy>) => current && void keep({ ...current, ...part });
 
@@ -151,11 +214,18 @@ function Main({ startAgain }: { startAgain: () => void }) {
     const old = draft.old ?? studies?.find(s => s.id === fresh.id);
     // Lines belong to a side, so picks can't carry over when it changes.
     const kept = old && { ...old, picked: old.side === side ? old.picked : null, lastOpened: Date.now() };
-    void keep(makeStudy(draft.pgn, side, skipped, kept), draft.old?.id);
+    const made = makeStudy(draft.pgn, side, skipped, kept);
+    void keep(made, draft.old?.id);
+    // Someone adding a study again picks up where they left off.
+    setMemory(was => fromLines(made.index, store.lineMemory(), was));
     // Ask the browser not to clear studies when space runs low.
     void navigator.storage?.persist?.().catch(() => false);
     setDraft(null);
-    setScreen('study');
+    if (fetching) {
+      setAdding({ study: made.id, side: fetching, from: 'sources' });
+      setFetching(null);
+      setScreen('add-to');
+    } else setScreen('study');
   };
   const refresh = async (): Promise<string> => {
     const id = study && studyId(study.url);
@@ -174,30 +244,33 @@ function Main({ startAgain }: { startAgain: () => void }) {
     setScreen('home');
   };
 
-  const record = (line: Line, outcome: Outcome) => {
-    const { id } = line;
+  const record = (line: Line, moves: [string, Outcome][], outcome?: Outcome) => {
+    const now = Date.now();
+    if (moves.some(([card]) => !memory[card]))
+      setStarted(old => ({ day: today(), lines: (old.day === today() ? old.lines : 0) + 1 }));
+    setMemory(old => {
+      const next = { ...old };
+      for (const [card, how] of moves) next[card] = remember(next[card], how, now);
+      return next;
+    });
+    setSpots(old => moves.reduce((all, [card, how]) => (how === 'missed' ? missedSpot(all, card) : how === 'recalled' ? solvedSpot(all, card) : all), old));
+    if (!outcome) return;
     setDays(old => ({ ...old, [today()]: (old[today()] ?? 0) + 1 }));
     // A trouble spot is one move, not a rep of its line.
-    if (id.includes(':')) {
-      if (outcome === 'recalled') setSpots(old => solvedSpot(old, id));
-      return;
-    }
-    const clean = outcome !== 'missed';
+    if (isSpotLine(line)) return;
     setProgress(old => {
-      const was = old[id] ?? { reps: 0, clean: 0 };
-      return { ...old, [id]: { reps: was.reps + 1, clean: was.clean + (clean ? 1 : 0) } };
+      const was = old[line.id] ?? { reps: 0, clean: 0 };
+      return { ...old, [line.id]: { reps: was.reps + 1, clean: was.clean + (outcome !== 'missed' ? 1 : 0) } };
     });
-    setMemory(old => ({ ...old, [id]: remember(old[id], outcome, Date.now()) }));
-    if (outcome === 'recalled')
-      setSpots(old => Object.keys(old).filter(k => k.startsWith(`${id}:`)).reduce(solvedSpot, old));
   };
-  const forget = (ids: string[]) => {
-    const gone = new Set(ids);
-    const without = <T,>(old: Record<string, T>) =>
-      Object.fromEntries(Object.entries(old).filter(([k]) => !gone.has(k.split(':')[0])));
-    setProgress(without);
-    setMemory(without);
-    setSpots(without);
+  const forget = (lines: { id: string; cards: string[] }[]) => {
+    const without = <T,>(old: Record<string, T>, gone: Set<string>) => Object.fromEntries(Object.entries(old).filter(([k]) => !gone.has(k)));
+    const ids = new Set(lines.map(l => l.id));
+    const cards = new Set(lines.flatMap(l => l.cards));
+    setProgress(old => without(old, ids));
+    setMemory(old => without(old, cards));
+    setSpots(old => without(old, cards));
+    store.saveLineMemory(without(store.lineMemory(), ids));
   };
   const markLearned = (key: string) =>
     setLearned(old => {
@@ -207,8 +280,9 @@ function Main({ startAgain }: { startAgain: () => void }) {
       return next;
     });
   const learn = (line: Line) => {
+    if (!study || !current) return;
     update({ room: 'learn', lastOpened: Date.now() });
-    setPlaying({ room: 'learn', line });
+    setPlaying({ room: 'learn', line, study, side: current.side });
   };
   const play = (session: Omit<Extract<Playing, { room: 'hammer' }>, 'room'>) => {
     if (!session.lines.length) return;
@@ -227,22 +301,58 @@ function Main({ startAgain }: { startAgain: () => void }) {
     hammer(study.lines.filter(l => keys.has(l.key)));
   };
 
-  // Everything below can draw on several studies at once.
+  // Everything below can draw on several places at once.
   const all = studies ?? [];
-  const plan = useMemo(() => planToday(all, memory, learned, settings.newPerDay, Date.now()), [studies, memory, learned, settings.newPerDay]);
+  const room = Math.max(0, settings.newPerDay - (started.day === today() ? started.lines : 0));
+  const repPlans = useMemo(() => {
+    const plan = (which: Color) => planLines(asStudy(reps[which]).lines, memory, room, Date.now());
+    return { white: plan('white'), black: plan('black') };
+  }, [reps, memory, room]);
+  const plan = joinPlans([repPlans.white, repPlans.black], room);
+  const studyPlan = useMemo(() => {
+    if (screen !== 'study' || !study || !current) return null;
+    const usable = study.chapters.filter(c => !c.game).flatMap(c => c.drill.filter(l => !current.off.includes(l.key)));
+    return planLines(usable, memory, room, Date.now());
+  }, [screen, study, current?.off, memory, room]);
+  const knownIn = (rep: Repertoire) => [...asStudy(rep).lines, ...alternates(rep)];
+  const review = (what: Plan, known: Line[], title: string) =>
+    play({ title, order: 'recall', known, lines: interleave(what.fading, what.fresh).map(t => t.line) });
+
+  const allPlaces = [
+    ...SIDES.filter(which => !isEmpty(reps[which])).map(which => ({
+      id: `rep-${which}`,
+      title: asStudy(reps[which]).title,
+      side: which,
+      index: indexOf(reps[which]),
+      off: [] as string[],
+      repertoire: true,
+    })),
+    ...all.map(s => ({ id: s.id, title: s.title, side: s.side, index: s.index, off: s.off, repertoire: false })),
+  ];
   const find = (planned: PlannedLine[]) => {
-    const parsed = new Map(all.filter(s => planned.some(l => l.studyId === s.id)).map(s => [s.id, parseSaved(s).lines]));
+    const wanted = new Set(planned.map(l => l.from));
+    const lines = new Map<string, Line[]>([
+      ...SIDES.map((which): [string, Line[]] => [`rep-${which}`, wanted.has(`rep-${which}`) ? knownIn(reps[which]) : []]),
+      ...all.filter(s => wanted.has(s.id)).map((s): [string, Line[]] => [s.id, parseSaved(s).lines]),
+    ]);
     return {
-      lines: planned.flatMap(l => parsed.get(l.studyId)?.find(line => line.key === l.key) ?? []),
-      known: [...parsed.values()].flat(),
+      lines: planned.flatMap(l => lines.get(l.from)?.find(line => line.key === l.key) ?? []),
+      known: [...lines.values()].flat(),
     };
   };
-  const startToday = () =>
-    play({ title: 'Done for today', order: 'recall', ...find(interleave(plan.fading, plan.fresh)) });
-  const spotIds = new Set(Object.keys(spots).map(k => k.split(':')[0]));
-  const troubled = activeLines(all).filter(l => spotIds.has(l.id));
+  const drillable = new Set(allPlaces.flatMap(p => p.index.flatMap(l => l.cards)));
+  const troubled = Object.keys(spots).filter(card => drillable.has(card));
   const startSpots = () => {
-    const { lines, known } = find(troubled);
+    // One line for each spot is enough, the repertoire's own where there is one.
+    const left = new Set(troubled);
+    const chosen = allPlaces.flatMap(p =>
+      p.index.flatMap((l): PlannedLine[] => {
+        const hits = l.cards.filter(c => left.has(c));
+        for (const c of hits) left.delete(c);
+        return hits.length ? [{ ...l, from: p.id }] : [];
+      }),
+    );
+    const { lines, known } = find(chosen);
     play({ title: 'Trouble spots cleared', order: 'recall', known, lines: spotLines(lines, spots) });
   };
 
@@ -263,25 +373,39 @@ function Main({ startAgain }: { startAgain: () => void }) {
         progress={progress}
         memory={memory}
         record={record}
-        onMiss={spot => setSpots(old => missedSpot(old, spot))}
+        exit={() => setPlaying(null)}
+      />
+    );
+  if (playing?.room === 'learn')
+    return (
+      <Learn
+        study={playing.study}
+        line={playing.line}
+        go={line => (playing.study === study ? learn(line) : setPlaying({ ...playing, line }))}
+        side={playing.side}
+        settings={settings}
+        learned={learned}
+        markLearned={markLearned}
+        hammer={lines => (playing.study === study ? hammer(lines) : play({ title: 'Hammer', order: 'turn', lines, known: knownIn(reps[playing.side]) }))}
         exit={() => setPlaying(null)}
       />
     );
   const home = () => {
+    setFetching(null);
     setShared('');
     setScreen('home');
   };
-  if (screen === 'find') return <Find key={shared} shared={shared} preview={preview} back={home} />;
+  if (screen === 'find') return <Find key={shared} shared={shared} preview={preview} back={() => (fetching ? setScreen('sources') : home())} />;
   if (screen === 'mix')
     return (
-      <Mix studies={studies} memory={memory} back={home} start={lines => play({ title: 'Shuffle', order: 'shuffle', ...find(lines) })} />
+      <Mix places={allPlaces} memory={memory} back={home} start={lines => play({ title: 'Shuffle', order: 'shuffle', ...find(lines) })} />
     );
   if (screen === 'settings')
     return (
       <SettingsPage
         settings={settings}
         change={change}
-        save={() => saveFile(`openfile-backup-${today()}.json`, writeBackup(studies), 'application/json')}
+        save={() => saveFile(`openfile-backup-${today()}.json`, writeBackup(studies, SIDES.map(which => reps[which])), 'application/json')}
         restore={async backup => {
           if (!(await restoreBackup(backup))) throw new Error("There isn't enough room to restore all of that backup.");
           startAgain();
@@ -296,26 +420,159 @@ function Main({ startAgain }: { startAgain: () => void }) {
         old={draft.old}
         add={finishPreview}
         back={() => {
-          setScreen(draft.old ? 'study' : 'home');
+          setScreen(draft.old ? 'study' : fetching ? 'find' : 'home');
           setDraft(null);
         }}
       />
     );
-  if (study && current) {
-    if (playing?.room === 'learn')
+  const rep = reps[side];
+  const toRep = () => setScreen('rep');
+  const source = adding && studies.find(s => s.id === adding.study);
+  if (screen === 'add-to' && adding && source)
+    return (
+      <AddTo
+        key={adding.study}
+        study={source}
+        only={adding.only}
+        side={adding.side}
+        reps={reps}
+        motion={settings.motion}
+        back={() => setScreen(adding.from)}
+        add={merge => {
+          const which = merge.rep.side;
+          if (which !== side) setPath([]);
+          setSide(which);
+          saveRep(merge.rep, merge.added ? `Added ${merge.added} ${merge.added === 1 ? 'line' : 'lines'} from ${source.title}.` : `Updated from ${source.title}.`);
+          setScreen('rep');
+        }}
+      />
+    );
+  if (screen === 'rep')
+    return (
+      <RepPage
+        key={side}
+        rep={rep}
+        plan={repPlans[side]}
+        memory={memory}
+        unsaved={unsaved}
+        message={news}
+        undo={undo}
+        review={() => review(repPlans[side], knownIn(rep), 'Done for today')}
+        enter={to => {
+          setNews('');
+          setDecided(new Set());
+          setScreen(to === 'learn' ? 'rep-learn' : to === 'hammer' ? 'rep-hammer' : to);
+        }}
+        savePgn={() => void saveFile(`${asStudy(rep).title}.pgn`, repertoirePgn(rep), 'application/x-chess-pgn')}
+        clear={() => {
+          setPath([]);
+          saveRep(emptyRepertoire(side), 'Emptied.');
+        }}
+        back={home}
+      />
+    );
+  if (screen === 'explore')
+    return (
+      <Explore
+        rep={rep}
+        save={next => saveRep(next)}
+        undo={undo}
+        memory={memory}
+        settings={settings}
+        path={path}
+        setPath={setPath}
+        drill={lines => play({ title: 'Hammer', order: settings.shuffled ? 'shuffle' : 'turn', lines, known: knownIn(rep) })}
+        back={toRep}
+      />
+    );
+  if (screen === 'sources')
+    return (
+      <Sources
+        side={side}
+        studies={studies}
+        pick={id => addTo(id, 'sources', { side })}
+        find={() => {
+          setFetching(side);
+          setScreen('find');
+        }}
+        back={toRep}
+      />
+    );
+  if (screen === 'choices') {
+    const items = decisions(rep).filter(d => !decided.has(d.key));
+    if (items.length)
       return (
-        <Learn
-          study={study}
-          line={playing.line}
-          go={learn}
-          side={current.side}
-          settings={settings}
-          learned={learned}
-          markLearned={markLearned}
-          hammer={hammer}
-          exit={() => setPlaying(null)}
+        <Choose
+          title="Choose your moves"
+          side={side}
+          items={items}
+          label={(item, step) => (step.uci === item.main ? 'You play this' : 'Alternate')}
+          pick={(item, uci) => {
+            setDecided(old => new Set(old).add(item.key));
+            if (uci !== item.main) saveRep(makeMain(rep, item.key, uci));
+          }}
+          stop="Done"
+          motion={settings.motion}
+          back={toRep}
         />
       );
+  }
+  if (screen === 'rep-learn' || screen === 'rep-hammer') {
+    const whole = asStudy(rep);
+    const read = (line: Line) => {
+      setSheet(null);
+      setPlaying({ room: 'learn', line, study: whole, side });
+    };
+    const drill = (lines: Line[]) => play({ title: 'Hammer', order: settings.shuffled ? 'shuffle' : 'turn', lines, known: knownIn(rep) });
+    if (screen === 'rep-learn') return <LearnRoom study={whole} learned={learned} learn={read} back={toRep} />;
+    // Everything, until someone picks. Lines that have changed since then drop out by themselves.
+    const picks = rep.picked ?? whole.lines.map(l => l.key);
+    return (
+      <>
+        <HammerRoom
+          study={whole}
+          saved={picks}
+          pick={picked => {
+            const next = { ...rep, picked };
+            setReps(old => ({ ...old, [side]: next }));
+            void library.saveRepertoire(next);
+          }}
+          settings={settings}
+          change={change}
+          progress={progress}
+          off={[]}
+          memory={memory}
+          show={setSheet}
+          start={() => {
+            const keys = pickedKeys(whole, picks);
+            drill(whole.lines.filter(l => keys.has(l.key)));
+          }}
+          back={toRep}
+        />
+        {sheet && (
+          <LineSheet
+            key={sheet.key}
+            line={sheet}
+            progress={progress[sheet.id]}
+            memory={lineMemory(cardsOf(sheet), memory)}
+            hammer={() => drill([sheet])}
+            learn={() => read(sheet)}
+            explore={() => {
+              setSheet(null);
+              setPath(sheet.steps);
+              setScreen('explore');
+            }}
+            reset={() => {
+              forget([{ id: sheet.id, cards: cardsOf(sheet) }]);
+              setSheet(null);
+            }}
+            close={() => setSheet(null)}
+          />
+        )}
+      </>
+    );
+  }
+  if (study && current) {
     const back = () => setScreen('study');
     if (screen === 'learn') return <LearnRoom study={study} learned={learned} learn={learn} back={back} />;
     if (screen === 'hammer') {
@@ -340,18 +597,21 @@ function Main({ startAgain }: { startAgain: () => void }) {
             key={sheet.key}
             line={sheet}
             progress={progress[sheet.id]}
-            memory={memory[sheet.id]}
-            pinned={current.pinned.includes(sheet.key)}
-            off={current.off.includes(sheet.key)}
+            memory={lineMemory(cardsOf(sheet), memory)}
+            study={{
+              pinned: current.pinned.includes(sheet.key),
+              off: current.off.includes(sheet.key),
+              pin: on => update({ pinned: flip(current.pinned, sheet.key, on) }),
+              turnOff: off => update({ off: flip(current.off, sheet.key, off) }),
+              addTo: () => addTo(current.id, 'hammer', { only: sheet.key }),
+            }}
             hammer={() => hammer([sheet])}
             learn={() => {
               setSheet(null);
               learn(sheet);
             }}
-            pin={on => update({ pinned: flip(current.pinned, sheet.key, on) })}
-            turnOff={off => update({ off: flip(current.off, sheet.key, off) })}
             reset={() => {
-              forget([sheet.id]);
+              forget([{ id: sheet.id, cards: cardsOf(sheet) }]);
               setSheet(null);
             }}
             close={() => setSheet(null)}
@@ -370,6 +630,9 @@ function Main({ startAgain }: { startAgain: () => void }) {
           progress={progress}
           unsaved={unsaved}
           enter={setScreen}
+          plan={studyPlan}
+          review={() => studyPlan && review(studyPlan, study.lines, 'Done with this study')}
+          addTo={() => addTo(current.id, 'study')}
           refresh={refresh}
           edit={() => {
             setDraft({ pgn: current.pgn, old: current });
@@ -377,7 +640,7 @@ function Main({ startAgain }: { startAgain: () => void }) {
           }}
           savePgn={() => void saveFile(`${study.title.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}.pgn`, current.pgn, 'application/x-chess-pgn')}
           reset={() => {
-            forget(current.index.map(l => l.id));
+            forget(current.index);
             const read = new Set(current.learnKeys);
             setLearned(old => {
               const next = new Set([...old].filter(k => !read.has(k)));
@@ -397,9 +660,12 @@ function Main({ startAgain }: { startAgain: () => void }) {
       progress={progress}
       memory={memory}
       plan={plan}
-      spots={troubled.length ? Object.keys(spots).filter(k => troubled.some(l => l.id === k.split(':')[0])).length : 0}
+      reps={reps}
+      openRep={openRep}
+      addLatest={() => current && addTo(current.id, 'home')}
+      spots={troubled.length}
       repsToday={days[today()] ?? 0}
-      startToday={startToday}
+      startToday={() => review(plan, SIDES.flatMap(which => knownIn(reps[which])), 'Done for today')}
       startSpots={startSpots}
       hammerPinned={(id, key) => {
         const saved = studies.find(s => s.id === id);

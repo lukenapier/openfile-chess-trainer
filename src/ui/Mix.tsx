@@ -1,21 +1,23 @@
 import { useState } from 'react';
-import type { SavedStudy } from '../core/library';
+import type { Color } from 'chessops/types';
+import type { IndexedLine } from '../core/library';
 import type { Memory } from '../core/memory';
 import { activeLines, type PlannedLine } from '../core/plan';
 import { Choice } from './controls';
 
 interface Props {
-  studies: SavedStudy[];
+  /** Repertoires first, then studies. */
+  places: { id: string; title: string; side: Color; index: IndexedLine[]; off: string[]; repertoire: boolean }[];
   memory: Record<string, Memory>;
   start: (lines: PlannedLine[]) => void;
   back: () => void;
 }
 
 /** Random lines across studies: mixing openings up is harder, and sticks better. */
-export function Mix({ studies, memory, start, back }: Props) {
-  const [out, setOut] = useState(() => new Set<string>());
-  const [which, setWhich] = useState<'known' | 'all'>(() => (Object.keys(memory).length ? 'known' : 'all'));
-  const lines = activeLines(studies.filter(s => !out.has(s.id))).filter(l => (which === 'known' ? memory[l.id] : !l.game));
+export function Mix({ places, memory, start, back }: Props) {
+  const [out, setOut] = useState(() => new Set(places.some(p => p.repertoire) ? places.filter(p => !p.repertoire).map(p => p.id) : []));
+  const [which, setWhich] = useState<'known' | 'all'>('known');
+  const lines = activeLines(places.filter(s => !out.has(s.id))).filter(l => (which === 'known' ? l.cards.every(c => memory[c]) : !l.game));
   return (
     <main className="room">
       <header>
@@ -26,7 +28,7 @@ export function Mix({ studies, memory, start, back }: Props) {
         <p>Random lines, so you can’t lean on what came before.</p>
       </header>
       <div>
-        {studies.map(s => (
+        {places.map(s => (
           <label key={s.id} className="keep">
             <input
               type="checkbox"
@@ -39,7 +41,7 @@ export function Mix({ studies, memory, start, back }: Props) {
               }}
             />
             <b>{s.title}</b>
-            <small>{s.side === 'white' ? 'White' : 'Black'}</small>
+            <small>{s.repertoire ? '' : s.side === 'white' ? 'White' : 'Black'}</small>
           </label>
         ))}
       </div>
@@ -49,7 +51,7 @@ export function Mix({ studies, memory, start, back }: Props) {
         value={which}
         onChange={setWhich}
         options={[
-          ['known', 'Ones I’ve played'],
+          ['known', 'Ones I’ve met'],
           ['all', 'All theory'],
         ]}
       />

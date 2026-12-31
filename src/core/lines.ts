@@ -2,11 +2,13 @@ import { castlingSide, normalizeMove, type Position } from 'chessops/chess';
 import { makeFen } from 'chessops/fen';
 import { type Node, parseComment, parsePgn, type PgnNodeData, startingPosition } from 'chessops/pgn';
 import { makeSanAndPlay, parseSan } from 'chessops/san';
-import { isNormal, type Color, type SquareName } from 'chessops/types';
-import { kingCastlesTo, makeSquare, makeUci } from 'chessops/util';
+import { isNormal, type Color, type Move, type SquareName } from 'chessops/types';
+import { kingCastlesTo, makeSquare, makeUci, parseUci } from 'chessops/util';
 
 export interface Step {
   san: string;
+  /** This move in this position, however it was reached. Memory is kept against this. */
+  card: string;
   /** Normalised UCI: castling is king-takes-rook, so it compares reliably. */
   uci: string;
   from: SquareName;
@@ -42,6 +44,8 @@ export interface Line {
   steps: Step[];
   /** Opponent moves after that: nothing to drill, but often worth reading. */
   tail: Step[];
+  /** Where to begin, when the moves before that needn't be asked. */
+  from?: number;
 }
 
 export interface Chapter {
@@ -102,9 +106,18 @@ function readComments(comments: string[] = []): Pick<Step, 'note' | 'shapes'> {
   };
 }
 
-function readStep(pos: Position, data: PgnNodeData): Step | undefined {
-  const move = parseSan(pos, data.san);
+const readStep = (pos: Position, data: PgnNodeData): Step | undefined =>
+  makeStep(pos, parseSan(pos, data.san), readComments([...(data.startingComments ?? []), ...(data.comments ?? [])]));
+
+/** Plays a move given as UCI, if it's legal. `pos` moves on. */
+export function stepFromUci(pos: Position, uci: string, words: Pick<Step, 'note' | 'shapes'>): Step | undefined {
+  const move = parseUci(uci);
+  return move && pos.isLegal(move) ? makeStep(pos, move, words) : undefined;
+}
+
+function makeStep(pos: Position, move: Move | undefined, words: Pick<Step, 'note' | 'shapes'>): Step | undefined {
   if (!move || !isNormal(move)) return undefined;
+  const before = positionKey(makeFen(pos.toSetup()));
   const color = pos.turn;
   const side = castlingSide(pos, move);
   const to = side ? kingCastlesTo(color, side) : move.to;
@@ -114,6 +127,7 @@ function readStep(pos: Position, data: PgnNodeData): Step | undefined {
   const cleanSan = makeSanAndPlay(pos, move);
   return {
     san: cleanSan,
+    card: hash(`${before}|${uci}`),
     uci,
     from: makeSquare(move.from),
     to: makeSquare(to),
@@ -121,7 +135,7 @@ function readStep(pos: Position, data: PgnNodeData): Step | undefined {
     capture,
     check: pos.isCheck(),
     fen: makeFen(pos.toSetup()),
-    ...readComments([...(data.startingComments ?? []), ...(data.comments ?? [])]),
+    ...words,
   };
 }
 
@@ -216,6 +230,9 @@ export function linesFromPgn(pgn: string, side: Color): ParsedPgn {
 const pathKey = (line: Line, steps: Step[]) =>
   `${positionKey(line.startFen)}|${steps.map(s => s.uci).join(' ')}`;
 
+/** The user's own moves in a line, which are the ones to remember. */
+export const cardsOf = (line: Line): string[] => line.steps.filter(s => s.color === line.side).map(s => s.card);
+
 /** Drops duplicates and lines that are only the opening part of another. */
 export function withoutRepeats(lines: Line[], steps: (line: Line) => Step[] = l => l.steps): Line[] {
   const prefixes = new Set<string>();
@@ -260,7 +277,7 @@ export function branchPly(line: Line, all: Line[]): number {
 }
 
 /** Numbered move text from `from` onwards, e.g. "3. c3 Nf6 4. d4". */
-export function moveText(line: Line, from = 0): string {
+export function moveText(line: Pick<Line, 'startFen' | 'steps'>, from = 0): string {
   const fields = line.startFen.split(' ');
   let number = Number(fields[5]) || 1;
   const out: string[] = [];

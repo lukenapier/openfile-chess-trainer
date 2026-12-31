@@ -1,6 +1,7 @@
 import type { Color } from 'chessops/types';
-import { branchPly, hash, keepChapters, linesFromPgn, moveText, type ParsedPgn } from './lines';
+import { branchPly, cardsOf, hash, keepChapters, linesFromPgn, moveText, type ParsedPgn } from './lines';
 import { studyId } from './notes';
+import type { Repertoire } from './repertoire';
 import { read } from './store';
 
 export interface SavedStudy {
@@ -33,6 +34,8 @@ export interface IndexedLine {
   text: string;
   /** From a complete example game rather than theory. */
   game: boolean;
+  /** The user's moves in it, by position. */
+  cards: string[];
 }
 
 const parsed = new Map<string, { saved: SavedStudy; study: ParsedPgn }>();
@@ -48,7 +51,7 @@ export function parseSaved(saved: SavedStudy): ParsedPgn {
 
 /** Fills in anything a study saved by an older version is missing. */
 export const modernise = (saved: SavedStudy): SavedStudy =>
-  saved.index && saved.off && saved.pinned ? saved : makeStudy(saved.pgn, saved.side, saved.skipped, saved);
+  saved.index?.every(l => l.cards) && saved.off && saved.pinned ? saved : makeStudy(saved.pgn, saved.side, saved.skipped, saved);
 
 export function makeStudy(pgn: string, side: Color, skipped: string[], old?: SavedStudy): SavedStudy {
   const whole = linesFromPgn(pgn, side);
@@ -68,7 +71,7 @@ export function makeStudy(pgn: string, side: Color, skipped: string[], old?: Sav
     author: whole.author,
     learnKeys: study.chapters.flatMap(c => c.learn.map(l => l.key)),
     index: study.chapters.flatMap(c =>
-      c.drill.map(l => ({ id: l.id, key: l.key, text: moveText(l, branchPly(l, c.drill)), game: c.game })),
+      c.drill.map(l => ({ id: l.id, key: l.key, text: moveText(l, branchPly(l, c.drill)), game: c.game, cards: cardsOf(l) })),
     ),
   };
 }
@@ -121,9 +124,16 @@ let db: Promise<IDBDatabase | null> | undefined;
 function database(): Promise<IDBDatabase | null> {
   return (db ??= new Promise(resolve => {
     try {
-      const request = indexedDB.open('openfile', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('studies', { keyPath: 'id' });
-      request.onsuccess = () => resolve(request.result);
+      const request = indexedDB.open('openfile', 2);
+      request.onupgradeneeded = ({ oldVersion }) => {
+        if (oldVersion < 1) request.result.createObjectStore('studies', { keyPath: 'id' });
+        if (oldVersion < 2) request.result.createObjectStore('repertoires', { keyPath: 'side' });
+      };
+      request.onsuccess = () => {
+        // Another tab may be waiting to upgrade.
+        request.result.onversionchange = () => request.result.close();
+        resolve(request.result);
+      };
       request.onerror = () => resolve(null);
       // Some embedded pages never answer at all.
       setTimeout(() => resolve(null), 3000);
@@ -133,18 +143,34 @@ function database(): Promise<IDBDatabase | null> {
   }));
 }
 
-async function run<T>(mode: IDBTransactionMode, work: (studies: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
+async function run<T>(mode: IDBTransactionMode, work: (items: IDBObjectStore) => IDBRequest<T>, name = 'studies'): Promise<T | undefined> {
   const open = await database();
   if (!open) throw new Error('No storage');
   return new Promise((resolve, reject) => {
-    const transaction = open.transaction('studies', mode);
-    const request = work(transaction.objectStore('studies'));
+    const transaction = open.transaction(name, mode);
+    const request = work(transaction.objectStore(name));
     transaction.oncomplete = () => resolve(request.result);
     transaction.onerror = transaction.onabort = () => reject(transaction.error ?? new Error('Storage failed'));
   });
 }
 
 export const library = {
+  repertoires: async (): Promise<Repertoire[]> => {
+    try {
+      return (await run('readonly', s => s.getAll() as IDBRequest<Repertoire[]>, 'repertoires')) ?? [];
+    } catch {
+      return [];
+    }
+  },
+  /** Returns false when it couldn't be stored. */
+  saveRepertoire: async (rep: Repertoire): Promise<boolean> => {
+    try {
+      await run('readwrite', s => s.put(rep), 'repertoires');
+      return true;
+    } catch {
+      return false;
+    }
+  },
   all: async (): Promise<SavedStudy[]> => {
     try {
       return ((await run('readonly', s => s.getAll() as IDBRequest<SavedStudy[]>)) ?? []).map(modernise);

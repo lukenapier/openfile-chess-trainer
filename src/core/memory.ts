@@ -86,6 +86,35 @@ export function strength(m: Memory | undefined, now: number): 'New' | 'Strong' |
   return chance < 0.75 ? 'Slipping' : isDue(m, now) || chance < 0.92 ? 'Fading' : 'Strong';
 }
 
+/** How well a whole line is known: as well as its shakiest move. Undefined until every move has been met. */
+export function lineMemory(cards: string[], memory: Record<string, Memory>): Memory | undefined {
+  let weakest: Memory | undefined;
+  for (const card of cards) {
+    const m = memory[card];
+    if (!m) return undefined;
+    if (!weakest || m.due < weakest.due) weakest = m;
+  }
+  return weakest;
+}
+
+/**
+ * Memory used to be kept for whole lines. Hands each line's memory to its moves, giving shared moves
+ * the best of the lines they're in. Moves that already have their own are left alone.
+ */
+export function fromLines(
+  lines: { id: string; cards: string[] }[],
+  byLine: Record<string, Memory>,
+  memory: Record<string, Memory>,
+): Record<string, Memory> {
+  const found: Record<string, Memory> = {};
+  for (const line of lines) {
+    const m = byLine[line.id];
+    if (!m) continue;
+    for (const card of line.cards) if (!memory[card] && !(found[card]?.stability >= m.stability)) found[card] = m;
+  }
+  return Object.keys(found).length ? { ...memory, ...found } : memory;
+}
+
 /** "today", "tomorrow", "in 5 days", "in 3 months". */
 export function whenDue(m: Memory, now: number): string {
   if (isDue(m, now)) return 'today';

@@ -3,31 +3,37 @@ import { library, makeStudy, type SavedStudy } from './library';
 import { linesFromPgn } from './lines';
 import type { Progress } from './mastery';
 import type { Memory } from './memory';
+import { readRepertoire, type Repertoire } from './repertoire';
 import type { Spots } from './spots';
 import { cleanSettings, store, type Settings } from './store';
 
 export interface Backup {
   studies: SavedStudy[];
+  repertoires: Repertoire[];
   settings: Settings;
   progress: Record<string, Progress>;
-  memory: Record<string, Memory>;
+  /** Null in backups from before moves had their own memory. */
+  memory: Record<string, Memory> | null;
+  lineMemory: Record<string, Memory>;
   spots: Spots;
   days: Record<string, number>;
   learned: string[];
 }
 
-const VERSION = 1;
+const VERSION = 2;
 
-export const writeBackup = (studies: SavedStudy[], now = new Date()): string =>
+export const writeBackup = (studies: SavedStudy[], repertoires: Repertoire[], now = new Date()): string =>
   JSON.stringify({
     app: 'openfile',
     version: VERSION,
     made: now.toISOString(),
     // The index is rebuilt on the way in, so there's no point carrying it.
     studies: studies.map(({ index: _index, learnKeys: _learnKeys, ...rest }) => rest),
+    repertoires,
     settings: store.settings(),
     progress: store.progress(),
-    memory: store.memory(),
+    cards: store.memory(),
+    memory: store.lineMemory(),
     spots: store.spots(),
     days: store.days(),
     learned: store.learned(),
@@ -80,11 +86,19 @@ export function readBackup(text: string): Backup {
       },
     ];
   });
+  const memories = (v: unknown) =>
+    records<Memory>(v, ['due', 'last', 'made', 'stability', 'difficulty', 'reps', 'lapses', 'state']);
+  const sides: Color[] = ['white', 'black'];
+  const { repertoires } = data;
   return {
     studies,
+    repertoires: sides.map(side =>
+      readRepertoire(Array.isArray(repertoires) ? repertoires.find(r => isObject(r) && r.side === side) : undefined, side),
+    ),
     settings: cleanSettings(data.settings),
     progress: records<Progress>(data.progress, ['reps', 'clean']),
-    memory: records<Memory>(data.memory, ['due', 'last', 'made', 'stability', 'difficulty', 'reps', 'lapses', 'state']),
+    memory: isObject(data.cards) ? memories(data.cards) : null,
+    lineMemory: memories(data.memory),
     spots: counts(data.spots),
     days: counts(data.days),
     learned: strings(data.learned),
@@ -95,12 +109,14 @@ export function readBackup(text: string): Backup {
 export async function restoreBackup(backup: Backup): Promise<boolean> {
   const wanted = new Set(backup.studies.map(s => s.id));
   // Store the new studies before letting go of the old ones.
+  for (const rep of backup.repertoires) if (!(await library.saveRepertoire(rep))) return false;
   for (const study of backup.studies) if (!(await library.save(study))) return false;
   for (const old of await library.all()) if (!wanted.has(old.id)) await library.remove(old.id);
   return [
     store.saveSettings(backup.settings),
     store.saveProgress(backup.progress),
     store.saveMemory(backup.memory),
+    store.saveLineMemory(backup.lineMemory),
     store.saveSpots(backup.spots),
     store.saveDays(backup.days),
     store.saveLearned(backup.learned),

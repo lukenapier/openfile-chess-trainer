@@ -27,7 +27,7 @@ export function LearnRoom({ study, learned, learn, back }: Props) {
     <main className="room learn-room">
       <header>
         <button id="back" className="plain" onClick={back}>
-          Back to study
+          Back
         </button>
         <h1>Learn</h1>
         <p>Pick a chapter, or tap a line to start there.</p>
